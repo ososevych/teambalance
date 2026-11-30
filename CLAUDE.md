@@ -11,7 +11,18 @@ for the problem and the idea.
 
 ## Working agreements
 
-- The design for the first version is charted as a wayfinder map: the issue labelled
-  `wayfinder:map`. Read it before proposing design changes.
-- Exact player ratings are never shown to players. Players see a coarse star band only.
-  Treat this as a product invariant, not a display preference.
+- The design is charted as wayfinder maps: issues labelled `wayfinder:map`. Read the open one
+  before proposing design changes. There are two — #1 is **closed**, the v1 effort that put the
+  app on court on Sun 29 Nov 2026, kept for its decision record; #26 is the **live** map, the
+  players' own view.
+- **Exact player ratings are public** — shown to players on a public dashboard, as a ranked pool
+  table and a per-player chart with the star bands as coloured zones. This **reverses** the v1
+  invariant that players saw a coarse star band only; see `docs/adr/0003-ratings-are-public.md`
+  for why, and note that the reasoning rests on *this group*, not on the product.
+- Ratings, star bands, badges and streaks are all **derived by replaying the set log** and never
+  stored (`docs/adr/0002-ratings-are-derived-not-stored.md`). Anything new in that family should
+  be a pure function of the log too.
+- **"Game" is not a word in this domain.** `GLOSSARY.md` lists it under _Avoid_ for both **Set**
+  and **Session**, because it blurs the two units replay depends on. Say *set* (the rated event)
+  or *session* (the booked slot), and correct the word when it appears — including when the
+  organizer uses it, at their own request.
