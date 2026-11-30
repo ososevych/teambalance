@@ -121,6 +121,41 @@ describe("the whole evening", () => {
     expect(root.textContent).toContain("That's the evening");
   });
 
+  it("reports the band changes the evening actually produced", async () => {
+    // Regression guard for ADR 0004. "Before" used to be computed by replaying
+    // with this session left OPEN, which worked only while closing was the act
+    // that evaluated bands. Once a band follows the rating immediately, that
+    // "before" became identical to "after" and this screen silently claimed
+    // nobody ever changed band. Nothing caught it: the old smoke test asserted
+    // only the heading.
+    const db = dbWithPool();
+    const ids = NAMES.map((n) => n.toLowerCase());
+    db.sessions = [
+      {
+        id: "2026-11-29",
+        label: "Sun 29 Nov",
+        playersOnCourt: 6,
+        attendees: ids,
+        lineups: [{ seq: 1, sideA: ids.slice(0, 6), sideB: ids.slice(6) }],
+        // Six thrashings: more than enough to push a side clear of its band.
+        sets: Array.from({ length: 6 }, () => ({
+          lineupSeq: 1,
+          sideA: { players: ids.slice(0, 6), points: 25 },
+          sideB: { players: ids.slice(6), points: 8 },
+        })),
+        closedAt: null,
+      },
+    ];
+
+    const root = mount(await openStore(db));
+    await click(root, "End session");
+
+    expect(root.textContent).toContain("That's the evening");
+    expect(root.textContent).not.toContain("Nobody changed star band");
+    // An arrow is only rendered for a player whose band actually moved.
+    expect(root.textContent).toMatch(/[▲▼]/);
+  });
+
   it("names the players who moved when rebalancing", async () => {
     const store = await openStore(dbWithPool());
     const root = mount(store);

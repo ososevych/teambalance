@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { replay } from "./replay.js";
+import { replay, replayAll, replayHistories } from "./replay.js";
 import { bandOf } from "./stars.js";
 import type { Db, Session, SetRecord } from "./types.js";
 
@@ -85,46 +85,112 @@ describe("replay", () => {
     expect(sideA[0]!.rating).toBeGreaterThan(1500);
   });
 
-  it("rates the sets of an open session but does not evaluate its stars", () => {
-    // An open session has not reached its boundary.
+  it("rates the sets of an open session and moves its bands too", () => {
+    // ADR 0004: there is no boundary to wait for. This test asserted the
+    // opposite before, and the reversal is the behaviour change.
     const open = db([session("2026-11-29", [duel(10, 25), duel(10, 25), duel(10, 25), duel(10, 25)], false)]);
     const x = standing(open, "x");
     expect(x.rating).toBeLessThan(1425);
-    expect(x.stars).toBe(3);
-    expect(x.demotionPending).toBe(0);
+    expect(x.stars).toBe(bandOf(x.rating));
+    expect(x.stars).toBe(2);
   });
 });
 
-describe("the demotion lag through a full replay", () => {
-  // The trap from #7 and ADR 0002: stars cannot be derived from a final rating.
-  const mildLoss = session("2026-11-15", [duel(23, 25)], true);
-  const collapse = session("2026-11-22", [duel(10, 25), duel(10, 25), duel(10, 25), duel(10, 25)], true);
+describe("the band is always the zone the rating sits in", () => {
+  // Replaces the demotion-lag suite, deleted with ADR 0004. The old rule could
+  // report a band the rating was not in; the point of the new one is that it
+  // cannot, so this is a property over the whole log rather than three cases.
+  const histories = [
+    [session("2026-11-15", [duel(23, 25)], true)],
+    [session("2026-11-15", [duel(23, 25)], true), session("2026-11-22", [duel(10, 25), duel(10, 25), duel(10, 25), duel(10, 25)], true)],
+    [session("2026-11-15", [duel(10, 25), duel(10, 25), duel(10, 25)], true), session("2026-11-22", [duel(25, 10), duel(25, 12)], true)],
+    [session("2026-11-15", [duel(25, 8), duel(25, 8), duel(25, 8), duel(25, 8), duel(25, 8)], true)],
+  ];
 
-  it("keeps the star when a player first drops below the threshold", () => {
-    const x = standing(db([mildLoss, collapse]), "x");
-
-    expect(x.rating).toBeLessThanOrEqual(1400); // qualifies for demotion
-    expect(bandOf(x.rating)).toBe(2); // what the naive calculation would say
-    expect(x.stars).toBe(3); // what the lag actually produces
-    expect(x.demotionPending).toBe(1);
+  it("never reports a band other than bandOf(rating), on any history", () => {
+    for (const sessions of histories) {
+      for (const id of ["x", "y"]) {
+        const s = standing(db(sessions), id);
+        expect(s.stars).toBe(bandOf(s.rating));
+      }
+    }
   });
 
-  it("drops the star only once the player qualifies at a second session", () => {
-    const again = session("2026-11-29", [duel(20, 25)], true);
-    const x = standing(db([mildLoss, collapse, again]), "x");
+  it("closing a session changes no standing at all", () => {
+    // Closing used to be what evaluated stars. Now it is pure bookkeeping, and
+    // this is the assertion that keeps it that way.
+    const sets = [duel(10, 25), duel(10, 25), duel(10, 25), duel(10, 25)];
+    const open = replay(db([session("2026-11-29", sets, false)]));
+    const closed = replay(db([session("2026-11-29", sets, true)]));
+    for (const id of ["x", "y"]) {
+      expect(closed.get(id)).toEqual(open.get(id));
+    }
+  });
 
+  it("drops a band as soon as the rating does, with no one-session grace", () => {
+    const collapse = db([
+      session("2026-11-15", [duel(23, 25)], true),
+      session("2026-11-22", [duel(10, 25), duel(10, 25), duel(10, 25), duel(10, 25)], true),
+    ]);
+    const x = standing(collapse, "x");
+    expect(x.rating).toBeLessThan(1425);
     expect(x.stars).toBe(2);
-    expect(x.demotionPending).toBe(0);
+  });
+});
+
+describe("rating histories", () => {
+  const log = db([
+    session("2026-11-22", [duel(25, 20), duel(18, 25)], true),
+    session("2026-11-29", [duel(25, 10), duel(25, 23), duel(12, 25)], true),
+  ]);
+
+  it("emits one point per credited set, in order", () => {
+    const h = replayHistories(log).get("x")!;
+    expect(h).toHaveLength(5);
+    expect(h.map((p) => p.sessionId)).toEqual([
+      "2026-11-22", "2026-11-22", "2026-11-29", "2026-11-29", "2026-11-29",
+    ]);
+    expect(h.map((p) => p.setIndex)).toEqual([0, 1, 0, 1, 2]);
+    expect(h.map((p) => p.won)).toEqual([true, false, true, true, false]);
   });
 
-  it("keeps the star when the player recovers instead", () => {
-    // Same history, but the third session goes well enough to clear the line.
-    const recovery = session("2026-11-29", [duel(25, 10), duel(25, 15)], true);
-    const x = standing(db([mildLoss, collapse, recovery]), "x");
+  it("ends exactly where the standing ends", () => {
+    // The equality that stops the curve and the ladder drifting apart.
+    const { standings, histories } = replayAll(log);
+    for (const id of ["x", "y"]) {
+      const h = histories.get(id)!;
+      expect(h[h.length - 1]!.rating).toBe(standings.get(id)!.rating);
+      expect(h[h.length - 1]!.stars).toBe(standings.get(id)!.stars);
+      expect(h).toHaveLength(standings.get(id)!.setsPlayed);
+    }
+  });
 
-    expect(x.rating).toBeGreaterThan(1400);
-    expect(x.stars).toBe(3);
-    expect(x.demotionPending).toBe(0);
+  it("has deltas that sum to the whole move from the seed", () => {
+    const { standings, histories } = replayAll(log);
+    const h = histories.get("x")!;
+    const summed = h.reduce((acc, p) => acc + p.delta, 1500);
+    expect(summed).toBe(standings.get("x")!.rating);
+  });
+
+  it("carries every band as the zone of its own point", () => {
+    for (const p of replayHistories(log).get("x")!) {
+      expect(p.stars).toBe(bandOf(p.rating));
+    }
+  });
+
+  it("gives a player who never played an empty curve, not a missing one", () => {
+    const withBench: Db = {
+      ...log,
+      players: [...log.players, { id: "z", name: "Z", active: true, seedRating: 1500 }],
+    };
+    expect(replayHistories(withBench).get("z")).toEqual([]);
+  });
+
+  it("re-draws the curve when a score is corrected", () => {
+    const wrong = replayHistories(db([session("2026-11-22", [duel(25, 10)], true)])).get("x")!;
+    const fixed = replayHistories(db([session("2026-11-22", [duel(10, 25)], true)])).get("x")!;
+    expect(wrong[0]!.delta).toBeGreaterThan(0);
+    expect(fixed[0]!.delta).toBeLessThan(0);
   });
 });
 

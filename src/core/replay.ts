@@ -1,4 +1,12 @@
-import type { Db, PlayerId, Session, SetRecord, Standings } from "./types.js";
+import type {
+  Db,
+  Histories,
+  PlayerId,
+  ReplayResult,
+  Session,
+  SetRecord,
+  Standings,
+} from "./types.js";
 import {
   effectiveStrength,
   expectedScore,
@@ -8,43 +16,48 @@ import {
   onCourt,
   ratingDelta,
 } from "./rating.js";
-import { bandOf, evaluateBand } from "./stars.js";
+import { bandOf } from "./stars.js";
 
 /**
- * Replay the whole set log to derive every rating, counter and star band.
+ * Replay the whole set log to derive every rating, counter, band and curve.
  *
  * The log is the source of truth and nothing here is stored (ADR 0002): a
  * corrected score re-settles the history, and H can be recalibrated with the
  * past re-rating itself. A season is a few hundred sets, so cost is irrelevant.
  *
  * Order matters and comes from position in the arrays, never from timestamps.
+ *
+ * **Standings and curves come from one traversal.** Two passes that could
+ * disagree would be a bug nobody notices until the chart contradicts the
+ * ladder, so `replayAll` is the real function and `replay` is a view of it.
+ *
+ * Since ADR 0004 a band is simply `bandOf(rating)`, so there is no session
+ * boundary to evaluate and no state to carry across one. An open session's
+ * sets move ratings and bands exactly like a closed session's.
  */
-export function replay(db: Db): Standings {
+export function replayAll(db: Db): ReplayResult {
   const standings: Standings = new Map(
     db.players.map((p) => [
       p.id,
-      {
-        rating: p.seedRating,
-        setsPlayed: 0,
-        stars: bandOf(p.seedRating),
-        demotionPending: 0,
-      },
+      { rating: p.seedRating, setsPlayed: 0, stars: bandOf(p.seedRating) },
     ]),
   );
+  const histories: Histories = new Map(db.players.map((p) => [p.id, []]));
 
   for (const session of db.sessions) {
-    for (const set of session.sets) {
-      applySet(standings, session, set);
-    }
-    // Closing a session is what evaluates bands. An open session has not
-    // reached its boundary, so its sets count towards ratings but not stars.
-    if (session.closedAt !== null) {
-      evaluateSession(standings, session);
-    }
+    session.sets.forEach((set, setIndex) => {
+      applySet(standings, histories, session, set, setIndex);
+    });
   }
 
-  return standings;
+  return { standings, histories };
 }
+
+/** Standings only, for the many callers that never wanted the curve. */
+export const replay = (db: Db): Standings => replayAll(db).standings;
+
+/** Curves only. */
+export const replayHistories = (db: Db): Histories => replayAll(db).histories;
 
 function get(standings: Standings, id: PlayerId) {
   const s = standings.get(id);
@@ -52,7 +65,13 @@ function get(standings: Standings, id: PlayerId) {
   return s;
 }
 
-function applySet(standings: Standings, session: Session, set: SetRecord): void {
+function applySet(
+  standings: Standings,
+  histories: Histories,
+  session: Session,
+  set: SetRecord,
+  setIndex: number,
+): void {
   const a = set.sideA;
   const b = set.sideB;
   const aOnCourt = onCourt(a.players.length, session.playersOnCourt);
@@ -78,9 +97,11 @@ function applySet(standings: Standings, session: Session, set: SetRecord): void 
   ];
 
   const deltas = new Map<PlayerId, number>();
+  const won = new Map<PlayerId, boolean>();
   for (const side of sides) {
     for (const id of side.players) {
       const st = get(standings, id);
+      won.set(id, side.actual === 1);
       deltas.set(
         id,
         ratingDelta({
@@ -95,27 +116,20 @@ function applySet(standings: Standings, session: Session, set: SetRecord): void 
 
   for (const [id, delta] of deltas) {
     const st = get(standings, id);
+    const before = st.rating;
     st.rating = Math.round(st.rating + delta);
     st.setsPlayed += 1;
-  }
-}
+    st.stars = bandOf(st.rating);
 
-/**
- * Evaluate bands for the players who actually played in this session.
- *
- * Sitting out is not a reason to lose a star: a player mid-demotion who skips
- * three weeks keeps their band until they next play. This also keeps the
- * promise that nothing happens to you on an evening you were not there.
- */
-function evaluateSession(standings: Standings, session: Session): void {
-  const played = new Set<PlayerId>();
-  for (const set of session.sets) {
-    for (const id of [...set.sideA.players, ...set.sideB.players]) played.add(id);
-  }
-  for (const id of played) {
-    const st = get(standings, id);
-    const next = evaluateBand(st.rating, { stars: st.stars, demotionPending: st.demotionPending });
-    st.stars = next.stars;
-    st.demotionPending = next.demotionPending;
+    histories.get(id)?.push({
+      sessionId: session.id,
+      sessionLabel: session.label,
+      setIndex,
+      rating: st.rating,
+      // The rounded move, so the curve's steps sum to the rating exactly.
+      delta: st.rating - before,
+      stars: st.stars,
+      won: won.get(id) === true,
+    });
   }
 }
