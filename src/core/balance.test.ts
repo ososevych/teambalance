@@ -7,7 +7,7 @@ const standingsOf = (ratings: Record<string, number>): Standings =>
   new Map(
     Object.entries(ratings).map(([id, rating]) => [
       id,
-      { rating, setsPlayed: 20, stars: bandOf(rating), demotionPending: 0 },
+      { rating, setsPlayed: 20, stars: bandOf(rating) },
     ]),
   );
 

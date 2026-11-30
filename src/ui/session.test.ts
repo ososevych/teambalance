@@ -155,7 +155,9 @@ describe("attendance mid-session", () => {
 });
 
 describe("closing", () => {
-  it("is what makes stars evaluate", () => {
+  it("changes no standing, because bands no longer wait for a boundary", () => {
+    // Inverted by ADR 0004. Closing was once the act that evaluated stars;
+    // it is now pure bookkeeping about whether the evening is still running.
     const db = started();
     for (let i = 0; i < 4; i += 1) recordSet(25, 8)(db);
 
@@ -163,9 +165,9 @@ describe("closing", () => {
     closeSession()(db);
     const afterClose = replay(db);
 
-    // Ratings moved either way; the band only re-evaluates at the boundary.
-    expect(afterClose.get("a")!.rating).toBe(whileOpen.get("a")!.rating);
-    expect(afterClose.get("a")!.stars).toBeGreaterThanOrEqual(whileOpen.get("a")!.stars);
+    for (const id of ELEVEN) {
+      expect(afterClose.get(id)).toEqual(whileOpen.get(id));
+    }
   });
 
   it("refuses to mutate when there is no open session", () => {
@@ -208,16 +210,17 @@ describe("deleting a session", () => {
     }
   });
 
-  it("leaves no residue in the stateful star state", () => {
+  it("returns the pool to its seeds exactly, down to the band", () => {
     const db = poolDb();
-    // A collapse heavy enough to arm a pending demotion, then closed.
+    // A collapse heavy enough to move one side out of its band, then closed.
     playFullSession(db, [[8, 25], [8, 25], [8, 25], [8, 25], [8, 25], [8, 25]], true);
-    const armed = replay(db);
-    expect(armed.get("a")!.demotionPending + armed.get("g")!.demotionPending).toBeGreaterThan(0);
+    const moved = replay(db);
+    expect(moved.get("a")!.stars).toBeLessThan(3);
 
     deleteSession(db.sessions[0]!.id)(db);
     for (const id of ELEVEN) {
-      expect(replay(db).get(id)).toEqual({ rating: 1500, setsPlayed: 0, stars: 3, demotionPending: 0 });
+      // No residue of any kind: the deleted session never happened (ADR 0002).
+      expect(replay(db).get(id)).toEqual({ rating: 1500, setsPlayed: 0, stars: 3 });
     }
   });
 

@@ -60,11 +60,36 @@ export interface Db {
 export interface Standing {
   rating: number;
   setsPlayed: number;
-  /** The coarse 1–5 band, and the only thing a player is ever shown. */
+  /** The coarse 1–5 band. Always `bandOf(rating)` — carried here so callers
+   *  don't recompute it, never a separate source of truth (ADR 0004). */
   stars: number;
-  /** Consecutive closed sessions at which this player has qualified for
-   *  demotion. The band drops on the second. (#6) */
-  demotionPending: number;
 }
 
 export type Standings = Map<PlayerId, Standing>;
+
+/**
+ * One point on a player's rating curve: their state immediately after one
+ * rated set. Derived, never stored (ADR 0002), so a corrected score re-draws
+ * the curve just as it re-settles the rating.
+ */
+export interface RatingPoint {
+  sessionId: string;
+  sessionLabel: string;
+  /** Position of the set within its session, 0-based. */
+  setIndex: number;
+  /** Rating after this set. */
+  rating: number;
+  /** Change this set produced. */
+  delta: number;
+  /** Band after this set. */
+  stars: number;
+  won: boolean;
+}
+
+/** Every player's curve, in set order. Players with no sets get an empty array. */
+export type Histories = Map<PlayerId, RatingPoint[]>;
+
+export interface ReplayResult {
+  standings: Standings;
+  histories: Histories;
+}

@@ -34,13 +34,13 @@ export const DELTA_CAP = 50;
 /** Lower bounds of star bands 2..5. Band 1 is everything below the first. */
 export const STAR_THRESHOLDS = [1275, 1425, 1575, 1725] as const;
 
-/** Rating must clear a threshold by this much to promote, or fall this far
- *  below to qualify for demotion. */
-export const HYSTERESIS = 25;
-
-/** Consecutive closed sessions a player must qualify for demotion before the
- *  band actually drops. 1 = they keep the star through one further evaluation. */
-export const DEMOTION_LAG = 1;
+/*
+ * There is deliberately no HYSTERESIS and no DEMOTION_LAG here any more
+ * (ADR 0004). A band is a pure function of the current rating. What keeps a
+ * star from flickering week to week is the relationship between the two
+ * numbers above: every band is at least 150 wide and DELTA_CAP limits one set
+ * to 50, so no single set can move a player more than a third of a band.
+ */
 
 /** Seed rating per hand-assigned star, at the centre of each band (#9). These
  *  average to 1500, so a symmetric assignment lands the pool there by itself. */

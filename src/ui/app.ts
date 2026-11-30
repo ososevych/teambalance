@@ -630,12 +630,16 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
     const { screen, pad } = shell();
     if (!session) return screen;
 
-    // Stars "before" come from replaying with this session left open, so the
-    // comparison is exact rather than remembered.
-    const before = replay({
-      ...db,
-      sessions: db.sessions.map((s) => (s.id === id ? { ...s, closedAt: null } : s)),
-    });
+    // Stars "before" come from replaying the log up to but NOT including this
+    // session, so the comparison is exact rather than remembered.
+    //
+    // This used to replay with the session merely left *open*, which worked
+    // only because closing was what evaluated bands. Since ADR 0004 a band
+    // follows the rating immediately, so leaving the session open would give
+    // the identical standing and this screen would report that nobody ever
+    // changed band.
+    const index = db.sessions.findIndex((s) => s.id === id);
+    const before = replay({ ...db, sessions: db.sessions.slice(0, index) });
     const after = replay(db);
     const changed = session.attendees
       .map((playerId) => ({
