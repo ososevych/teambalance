@@ -10,7 +10,7 @@ import {
   type BadgeKind,
   type PlayerAchievements,
 } from "../core/badges.js";
-import { onCourt } from "../core/rating.js";
+import { effectiveStrength, expectedScore, mean, missingPlayers, onCourt } from "../core/rating.js";
 import { replayAll } from "../core/replay.js";
 import { starString } from "../core/stars.js";
 import type { PlayerId, RatingPoint, Standing } from "../core/types.js";
@@ -75,6 +75,9 @@ interface SetView {
   /** Which side was a player down, if either. Never both. */
   shortHanded: "a" | "b" | null;
   winner: "a" | "b";
+  /** Each side's win probability *before* the set, from the ratings as they
+   *  stood then. Sums to 1. */
+  expected: [number, number];
 }
 
 export interface SessionView {
@@ -103,10 +106,22 @@ export function buildModel(loaded: PublicDb): DashboardModel {
   // Per-set rating moves, keyed so a session view can look up what a set did
   // to each player. The curve already carries them, so there is no second
   // derivation of how a rating moves.
-  const deltas = new Map<string, number>();
+  //
+  // It also gives the ratings as they stood *before* each set for free: a point
+  // records the rating after the set and the move that produced it, so
+  // `rating - delta` is the pre-set value. That is what the win probabilities
+  // are computed from — no prefix replay, and no chance of disagreeing with
+  // the rating the set actually awarded.
+  const moves = new Map<string, { rating: number; delta: number }>();
   for (const [id, curve] of histories) {
-    for (const point of curve) deltas.set(`${id}|${point.sessionId}|${String(point.setIndex)}`, point.delta);
+    for (const point of curve) {
+      moves.set(`${id}|${point.sessionId}|${String(point.setIndex)}`, {
+        rating: point.rating,
+        delta: point.delta,
+      });
+    }
   }
+  const seedOf = new Map(db.players.map((player) => [player.id, player.seedRating]));
 
   const sessions: SessionView[] = [...db.sessions]
     .reverse()
@@ -117,14 +132,31 @@ export function buildModel(loaded: PublicDb): DashboardModel {
       attendeeCount: session.attendees.length,
       lineupCount: session.lineups.length,
       sets: session.sets.map((set, index) => {
+        const move = (id: PlayerId) => moves.get(`${id}|${session.id}|${String(index)}`);
         const side = (players: PlayerId[]): SetPlayer[] =>
           players.map((id) => ({
             id,
             name: nameOf.get(id) ?? id,
-            delta: deltas.get(`${id}|${session.id}|${String(index)}`) ?? 0,
+            delta: move(id)?.delta ?? 0,
           }));
+        /** What this player was rated going into the set. */
+        const before = (id: PlayerId): number => {
+          const point = move(id);
+          return point ? point.rating - point.delta : (seedOf.get(id) ?? 1500);
+        };
+
         const aCourt = onCourt(set.sideA.players.length, session.playersOnCourt);
         const bCourt = onCourt(set.sideB.players.length, session.playersOnCourt);
+        const aStrength = effectiveStrength(
+          mean(set.sideA.players.map(before)),
+          missingPlayers(aCourt, bCourt),
+        );
+        const bStrength = effectiveStrength(
+          mean(set.sideB.players.map(before)),
+          missingPlayers(bCourt, aCourt),
+        );
+        const expectedA = expectedScore(aStrength, bStrength);
+
         return {
           index,
           lineupSeq: set.lineupSeq,
@@ -132,6 +164,7 @@ export function buildModel(loaded: PublicDb): DashboardModel {
           sides: [side(set.sideA.players), side(set.sideB.players)] as [SetPlayer[], SetPlayer[]],
           shortHanded: aCourt < bCourt ? ("a" as const) : bCourt < aCourt ? ("b" as const) : null,
           winner: set.sideA.points > set.sideB.points ? ("a" as const) : ("b" as const),
+          expected: [expectedA, 1 - expectedA] as [number, number],
         };
       }),
     }));
@@ -299,6 +332,28 @@ function badgesHtml(row: Row): string {
     <p class="foot">Tap a badge to see how it is earned.</p>`;
 }
 
+/**
+ * Where the player started and how far they have moved from it.
+ *
+ * The starting level is the organizer's hand-assigned seed (#9), and it is an
+ * *input* rather than a measurement — so showing it alongside the current
+ * rating is the only way the difference means anything. It is also what the
+ * "Outgrew your seeding" badge is measured against.
+ */
+function seedLineHtml(row: Row): string {
+  const sessions = runsOf(row.curve).length;
+  const move = row.standing.rating - row.seed;
+  const played = row.standing.setsPlayed;
+  if (played === 0) {
+    return `<p class="phead-stats">Starting level <strong>${String(row.seed)}</strong> ·
+      no sets played yet, so nothing has moved it.</p>`;
+  }
+  return `<p class="phead-stats">Starting level <strong>${String(row.seed)}</strong> ·
+    <span class="delta ${move >= 0 ? "up" : "down"}">${signed(move)}</span> since ·
+    ${String(played)} ${played === 1 ? "set" : "sets"} across
+    ${String(sessions)} ${sessions === 1 ? "session" : "sessions"}</p>`;
+}
+
 export function profileHtml(row: Row): string {
   return `<div class="profile">
       <button class="back" data-back>← The pool</button>
@@ -313,6 +368,7 @@ export function profileHtml(row: Row): string {
           <div class="sub">rating</div>
         </div>
       </div>
+      ${seedLineHtml(row)}
       <div class="card chart-card"><div class="chart-host" data-chart></div></div>
       <h2>Badges</h2>
       ${badgesHtml(row)}
@@ -368,11 +424,14 @@ export function sessionsViewHtml(model: DashboardModel): string {
       ? `<p class="empty">No sessions yet.</p>`
       : `<div class="session-list">${model.sessions
           .map((session) => {
+            // The winning number is emphasised, so who took each set reads at
+            // a glance without spelling out a team name five times over.
             const scores = session.sets
-              .map(
-                (set) =>
-                  `<span class="score">${String(set.points[0])}<span class="dash">–</span>${String(set.points[1])}</span>`,
-              )
+              .map((set) => {
+                const a = set.winner === "a" ? `<b>${String(set.points[0])}</b>` : String(set.points[0]);
+                const b = set.winner === "b" ? `<b>${String(set.points[1])}</b>` : String(set.points[1]);
+                return `<span class="score" title="${TEAM[set.winner === "a" ? 0 : 1]} won">${a}<span class="dash">–</span>${b}</span>`;
+              })
               .join("");
             return `<button class="session-card" data-session="${esc(session.id)}">
                 <div class="session-top">
@@ -390,11 +449,26 @@ export function sessionsViewHtml(model: DashboardModel): string {
   return `<div class="pool">${shell("sessions", model, `<h1>Sessions</h1>${body}`)}</div>`;
 }
 
+/** The two sides of the court, named as the organizer's app names them. */
+const TEAM = ["Gold", "Navy"] as const;
+
+const pct = (p: number): string => `${String(Math.round(p * 100))}%`;
+
 /** One session, shown whole: every set, both rosters, and what it moved (#35). */
 export function sessionViewHtml(session: SessionView): string {
-  const sideHtml = (players: SetPlayer[], short: boolean, won: boolean): string =>
+  const sideHtml = (
+    players: SetPlayer[],
+    team: string,
+    short: boolean,
+    won: boolean,
+    expected: number,
+  ): string =>
     `<div class="side${won ? " won" : ""}">
-      <div class="side-head">${won ? "won" : "lost"}${short ? ` · <span class="short">a player down</span>` : ""}</div>
+      <div class="side-head">
+        <span class="team">${team}</span>
+        <span class="odds" title="Chance of winning, from the ratings before the set">${pct(expected)}</span>
+        ${short ? `<span class="short">a player down</span>` : ""}
+      </div>
       ${players
         .map(
           (player) =>
@@ -411,15 +485,24 @@ export function sessionViewHtml(session: SessionView): string {
         newLineup && position > 0
           ? `<div class="rebalance">Teams rebalanced — lineup ${String(set.lineupSeq)}</div>`
           : "";
+      const winnerIndex = set.winner === "a" ? 0 : 1;
+      const winnerOdds = set.expected[winnerIndex];
+      // Every set so far has been close to a coin flip, so "against the odds"
+      // only earns its place when the winner really was the outsider.
+      const upset = winnerOdds < 0.5;
       return `${rebalanceNote}
         <div class="set">
           <div class="set-head">
             <span class="eyebrow">Set ${String(set.index + 1)}</span>
             <span class="set-score">${String(set.points[0])}<span class="dash">–</span>${String(set.points[1])}</span>
           </div>
+          <div class="set-result">
+            <strong>${TEAM[winnerIndex]} won</strong> ·
+            ${pct(winnerOdds)} chance going in${upset ? " — the outsider" : ""}
+          </div>
           <div class="sides">
-            ${sideHtml(set.sides[0], set.shortHanded === "a", set.winner === "a")}
-            ${sideHtml(set.sides[1], set.shortHanded === "b", set.winner === "b")}
+            ${sideHtml(set.sides[0], TEAM[0], set.shortHanded === "a", set.winner === "a", set.expected[0])}
+            ${sideHtml(set.sides[1], TEAM[1], set.shortHanded === "b", set.winner === "b", set.expected[1])}
           </div>
         </div>`;
     })
@@ -434,7 +517,16 @@ export function sessionViewHtml(session: SessionView): string {
           session.closed ? "" : " · still being played"
         }</p>
       ${session.sets.length === 0 ? `<p class="empty">No sets recorded yet.</p>` : sets}
-      <p class="foot">The numbers beside each name are what that set did to their rating.</p>
+      <p class="foot">The numbers beside each name are what that set did to their rating. The
+        percentage is each side's chance of winning before the set, worked out from the ratings
+        as they stood then — so a side can be the favourite in one set and the outsider in the
+        next.</p>
+      ${
+        session.lineupCount > 1
+          ? `<p class="foot">Gold and Navy are the two sides of the court, not fixed teams: after
+              a rebalance they hold different people.</p>`
+          : ""
+      }
     </div>`;
 }
 

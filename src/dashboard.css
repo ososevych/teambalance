@@ -273,17 +273,29 @@ text.end-label { font: 600 12px var(--mono); fill: var(--ink); }
 
 /* ---------------- session detail ---------------- */
 .set { border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: var(--surface-2); margin-bottom: 8px; }
-.set-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.set-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
 .set-score { font: 650 20px/1 var(--mono); font-variant-numeric: tabular-nums; }
+.set-result { font-size: 12.5px; color: var(--ink-2); margin-bottom: 10px; }
+.set-result strong { color: var(--ink); font-weight: 650; }
+.score b { font-weight: 700; color: var(--ink); }
+.phead-stats { margin: 10px 0 0; font-size: 13px; color: var(--ink-2); }
+.phead-stats strong { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums; }
+.phead-stats .delta { font-size: 13px; }
 .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .side { border: 1px solid var(--line); border-radius: 9px; padding: 9px; background: var(--surface); min-width: 0; }
 .side.won { border-color: color-mix(in srgb, var(--win) 40%, var(--line)); }
 .side-head {
-  font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.07em;
+  font-size: 10.5px; letter-spacing: 0.06em;
   color: var(--ink-3); font-weight: 600; margin-bottom: 7px;
+  display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap;
 }
-.side.won .side-head { color: var(--win); }
-.short { color: var(--live); text-transform: none; letter-spacing: 0; }
+.side-head .team { text-transform: uppercase; }
+.side-head .odds {
+  font-variant-numeric: tabular-nums; letter-spacing: 0;
+  color: var(--ink-3); font-weight: 500;
+}
+.side.won .side-head .team { color: var(--win); }
+.short { color: var(--live); letter-spacing: 0; font-weight: 500; }
 .side-player { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; font-size: 13px; min-width: 0; }
 .side-player .nm { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rebalance {
