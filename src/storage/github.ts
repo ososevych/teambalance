@@ -1,5 +1,14 @@
-import { AVATAR_CACHE_KEY, DATA_REPO, TOKEN_STORAGE_KEY } from "../config.js";
+import { DATA_REPO } from "../config.js";
 import type { Db } from "../core/types.js";
+
+/**
+ * Browser-storage keys live here rather than in `config.ts`, because
+ * `config.ts` is shared with the public dashboard's read path and anything it
+ * exports lands in the chunk both pages load. Keeping them beside the only
+ * code that uses them keeps the dashboard bundle free of token handling (#33).
+ */
+export const TOKEN_STORAGE_KEY = "teambalance.token";
+export const AVATAR_CACHE_KEY = "teambalance.avatars";
 
 /**
  * The read/write layer against the GitHub Contents API (ADR 0001).
