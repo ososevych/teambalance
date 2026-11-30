@@ -117,6 +117,23 @@ describe("the profile", () => {
     expect(document.querySelector(".stars")).not.toBeNull();
   });
 
+  it("shows the starting level, and how far the player has moved from it", () => {
+    document.body.innerHTML = profileHtml(row);
+    const stats = (document.querySelector(".phead-stats")?.textContent ?? "").replace(/\s+/g, " ");
+    expect(stats).toContain(`Starting level ${String(row.seed)}`);
+    // The seed is an input, so the difference is the only part that was earned.
+    expect(stats).toMatch(/[+-]\d+ since/);
+    expect(stats).toContain("3 sets across 1 session");
+  });
+
+  it("says plainly that nothing has moved for a player with no sets", () => {
+    const fresh = model(db([]));
+    document.body.innerHTML = profileHtml(fresh.rows[0]!);
+    const stats = (document.querySelector(".phead-stats")?.textContent ?? "").replace(/\s+/g, " ");
+    expect(stats).toContain("no sets played yet");
+    expect(stats).not.toMatch(/[+-]\d+ since/);
+  });
+
   it("lists sessions with their sets as win/loss pills", () => {
     document.body.innerHTML = profileHtml(row);
     expect(document.querySelectorAll(".pill")).toHaveLength(3);
@@ -319,6 +336,67 @@ describe("sessions", () => {
     // Twelve players credited per set, each with a signed move.
     expect(document.querySelectorAll(".set")[0]!.querySelectorAll(".side-player")).toHaveLength(12);
     expect(document.querySelectorAll(".set")[0]!.querySelectorAll(".delta").length).toBe(12);
+  });
+
+  it("names which team won each set", () => {
+    document.body.innerHTML = sessionViewHtml(m.sessions[0]!);
+    const results = [...document.querySelectorAll(".set-result")].map((r) =>
+      (r.textContent ?? "").replace(/\s+/g, " ").trim(),
+    );
+    // Scores were 25-10, 20-25, 25-22: Gold, Navy, Gold.
+    expect(results[0]).toContain("Gold won");
+    expect(results[1]).toContain("Navy won");
+    expect(results[2]).toContain("Gold won");
+    expect(document.body.textContent).toContain("Gold");
+    expect(document.body.textContent).toContain("Navy");
+  });
+
+  it("shows each side's win probability from before the set, summing to 100%", () => {
+    for (const set of m.sessions[0]!.sets) {
+      expect(set.expected[0] + set.expected[1]).toBeCloseTo(1, 10);
+    }
+    document.body.innerHTML = sessionViewHtml(m.sessions[0]!);
+    const odds = [...document.querySelectorAll(".odds")].map((o) => o.textContent?.trim());
+    expect(odds).toHaveLength(6); // two sides across three sets
+    for (const value of odds) expect(value).toMatch(/^\d{1,3}%$/);
+  });
+
+  it("computes the probability from the ratings before the set, not after", () => {
+    // Equal seeds, so the first set is a dead heat; by the third the winners
+    // of the first two are favoured. A model reading the final ratings would
+    // show the same number for every set.
+    const even = model(db([set(25, 10), set(25, 10), set(25, 10)]));
+    const probabilities = even.sessions[0]!.sets.map((s) => s.expected[0]);
+    expect(probabilities[0]).toBeCloseTo(0.5, 6);
+    expect(probabilities[1]).toBeGreaterThan(probabilities[0]!);
+    expect(probabilities[2]).toBeGreaterThan(probabilities[1]!);
+  });
+
+  it("calls the winner the outsider only when they really were", () => {
+    const even = model(db([set(25, 10), set(10, 25)]));
+    document.body.innerHTML = sessionViewHtml(even.sessions[0]!);
+    const results = [...document.querySelectorAll(".set-result")].map((r) => r.textContent ?? "");
+    // Set 1 is a coin flip, so nothing is claimed. Set 2's winners had already
+    // lost once and were behind, so they were genuinely the outsider.
+    expect(results[0]).not.toContain("outsider");
+    expect(results[1]).toContain("outsider");
+  });
+
+  it("emphasises the winning score in the list, so it reads at a glance", () => {
+    document.body.innerHTML = sessionsViewHtml(m);
+    const bolded = [...document.querySelectorAll(".score b")].map((b) => b.textContent);
+    expect(bolded).toEqual(["25", "25", "25"]);
+  });
+
+  it("warns that Gold and Navy are court sides, not fixed teams, once rebalanced", () => {
+    const rebalanced = db([set(25, 10), set(25, 12)]);
+    rebalanced.sessions[0]!.sets[1]!.lineupSeq = 2;
+    rebalanced.sessions[0]!.lineups.push({ seq: 2, sideA: SIX_A, sideB: SIX_B });
+    document.body.innerHTML = sessionViewHtml(model(rebalanced).sessions[0]!);
+    expect(document.body.textContent).toContain("not fixed teams");
+    // A single-lineup session has nothing to warn about.
+    document.body.innerHTML = sessionViewHtml(m.sessions[0]!);
+    expect(document.body.textContent).not.toContain("not fixed teams");
   });
 
   it("marks the winning side, and only one of them", () => {
