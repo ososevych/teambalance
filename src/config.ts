@@ -5,11 +5,17 @@
  * to 10/hour, so committing scores into the site's own repo would throttle
  * deploys mid-session (ADR 0001).
  *
+ * Owned by an ORG rather than by a person, so that each organizer can hold
+ * their own token scoped to this one repo. A fine-grained PAT can only target
+ * repos owned by the token's resource owner, so while this lived under a
+ * personal account a second organizer's only option was a classic token
+ * carrying blanket `repo` scope across everything they could push to.
+ *
  * None of this is secret. The write credential is pasted by the organizer at
  * runtime and kept in localStorage — never in this bundle (#10).
  */
 export const DATA_REPO = {
-  owner: "ososevych",
+  owner: "krakow-volleyball",
   repo: "teambalance-data",
   /** The single document holding players and sessions. */
   path: "db.json",
