@@ -1,4 +1,5 @@
 import { deriveAchievements, streakTier, type PlayerAchievements } from "../core/badges.js";
+import { onCourt } from "../core/rating.js";
 import { replayAll } from "../core/replay.js";
 import { starString } from "../core/stars.js";
 import type { PlayerId, RatingPoint, Standing } from "../core/types.js";
@@ -48,8 +49,35 @@ interface Row {
   achievements: PlayerAchievements;
 }
 
+/** One credited player's part in one set. */
+interface SetPlayer {
+  id: PlayerId;
+  name: string;
+  delta: number;
+}
+
+interface SetView {
+  index: number;
+  lineupSeq: number;
+  points: [number, number];
+  sides: [SetPlayer[], SetPlayer[]];
+  /** Which side was a player down, if either. Never both. */
+  shortHanded: "a" | "b" | null;
+  winner: "a" | "b";
+}
+
+export interface SessionView {
+  id: string;
+  label: string;
+  closed: boolean;
+  attendeeCount: number;
+  lineupCount: number;
+  sets: SetView[];
+}
+
 export interface DashboardModel {
   rows: Row[];
+  sessions: SessionView[];
   openSessionLabel: string | null;
   fetchedAt: Date;
   source: PublicDb["source"];
@@ -59,6 +87,43 @@ export function buildModel(loaded: PublicDb): DashboardModel {
   const { db } = loaded;
   const { standings, histories } = replayAll(db);
   const achievements = deriveAchievements(db);
+  const nameOf = new Map(db.players.map((player) => [player.id, player.name]));
+
+  // Per-set rating moves, keyed so a session view can look up what a set did
+  // to each player. The curve already carries them, so there is no second
+  // derivation of how a rating moves.
+  const deltas = new Map<string, number>();
+  for (const [id, curve] of histories) {
+    for (const point of curve) deltas.set(`${id}|${point.sessionId}|${String(point.setIndex)}`, point.delta);
+  }
+
+  const sessions: SessionView[] = [...db.sessions]
+    .reverse()
+    .map((session) => ({
+      id: session.id,
+      label: session.label,
+      closed: session.closedAt !== null,
+      attendeeCount: session.attendees.length,
+      lineupCount: session.lineups.length,
+      sets: session.sets.map((set, index) => {
+        const side = (players: PlayerId[]): SetPlayer[] =>
+          players.map((id) => ({
+            id,
+            name: nameOf.get(id) ?? id,
+            delta: deltas.get(`${id}|${session.id}|${String(index)}`) ?? 0,
+          }));
+        const aCourt = onCourt(set.sideA.players.length, session.playersOnCourt);
+        const bCourt = onCourt(set.sideB.players.length, session.playersOnCourt);
+        return {
+          index,
+          lineupSeq: set.lineupSeq,
+          points: [set.sideA.points, set.sideB.points] as [number, number],
+          sides: [side(set.sideA.players), side(set.sideB.players)] as [SetPlayer[], SetPlayer[]],
+          shortHanded: aCourt < bCourt ? ("a" as const) : bCourt < aCourt ? ("b" as const) : null,
+          winner: set.sideA.points > set.sideB.points ? ("a" as const) : ("b" as const),
+        };
+      }),
+    }));
 
   const rows: Row[] = db.players
     .filter((player) => player.active)
@@ -76,6 +141,7 @@ export function buildModel(loaded: PublicDb): DashboardModel {
 
   return {
     rows,
+    sessions,
     openSessionLabel: open ? open.label : null,
     fetchedAt: loaded.fetchedAt,
     source: loaded.source,
@@ -142,7 +208,8 @@ function historyHtml(row: Row): string {
             `<span class="pill ${p.won ? "w" : "l"}" title="${signed(p.delta)}">${p.won ? "W" : "L"}</span>`,
         )
         .join("");
-      return `<tr>
+      const sessionId = (points[0] as RatingPoint).sessionId;
+      return `<tr class="row" data-session="${esc(sessionId)}" tabindex="0" role="button" aria-label="Open ${esc(run.label)}">
         <td><div class="nm">${esc(run.label)}</div><div class="sub">${String(won)}–${String(points.length - won)}</div></td>
         <td><div class="pills">${pills}</div></td>
         <td class="rating"><div class="nm">${String(end)}</div><div class="delta ${move >= 0 ? "up" : "down"}">${signed(move)}</div></td>
@@ -208,22 +275,201 @@ export function profileHtml(row: Row): string {
       ${badgesHtml(row)}
       <h2>Session history</h2>
       ${historyHtml(row)}
+      ${row.curve.length > 0 ? `<p class="foot">Tap a session for its sets, scores and who was on each side.</p>` : ""}
     </div>`;
 }
 
+export type ViewName = "pool" | "sessions" | "about";
+
+const navHtml = (current: ViewName): string =>
+  `<nav class="nav">${(
+    [
+      ["pool", "The pool"],
+      ["sessions", "Sessions"],
+      ["about", "How it works"],
+    ] as Array<[ViewName, string]>
+  )
+    .map(
+      ([name, label]) =>
+        `<button class="nav-item${name === current ? " on" : ""}" data-view="${name}"${
+          name === current ? ' aria-current="page"' : ""
+        }>${label}</button>`,
+    )
+    .join("")}</nav>`;
+
+const footHtml = (model: DashboardModel): string =>
+  `<p class="foot">Updated ${timeOf(model.fetchedAt)}${
+    model.source === "raw" ? " · cached, up to five minutes old" : ""
+  }</p>
+  <p class="foot host">Hosting a session? <a href="./">Open the organizer app →</a></p>`;
+
+const shell = (current: ViewName, model: DashboardModel, body: string): string =>
+  `<header class="masthead"><div class="eyebrow">Sunday volleyball · Kraków</div></header>
+   ${navHtml(current)}${body}${footHtml(model)}`;
+
 export function ladderViewHtml(model: DashboardModel): string {
-  return `<div class="pool">
-      <header class="masthead">
-        <div>
-          <div class="eyebrow">Sunday volleyball · Kraków</div>
-          <h1>The pool</h1>
-        </div>
-      </header>
+  return `<div class="pool">${shell(
+    "pool",
+    model,
+    `<h1>The pool</h1>
       ${liveHtml(model)}
       ${ladderHtml(model)}
-      <p class="foot">Tap anyone for their rating curve, badges and session history.
-        Updated ${timeOf(model.fetchedAt)}${model.source === "raw" ? " (cached, up to five minutes old)" : ""}.</p>
+      <p class="foot">Tap anyone for their rating curve, badges and session history.</p>`,
+  )}</div>`;
+}
+
+/** Every session, newest first. Linked from a profile's history rows. */
+export function sessionsViewHtml(model: DashboardModel): string {
+  const body =
+    model.sessions.length === 0
+      ? `<p class="empty">No sessions yet.</p>`
+      : `<div class="session-list">${model.sessions
+          .map((session) => {
+            const scores = session.sets
+              .map(
+                (set) =>
+                  `<span class="score">${String(set.points[0])}<span class="dash">–</span>${String(set.points[1])}</span>`,
+              )
+              .join("");
+            return `<button class="session-card" data-session="${esc(session.id)}">
+                <div class="session-top">
+                  <span class="nm">${esc(session.label)}</span>
+                  ${session.closed ? "" : `<span class="badge live-badge">in progress</span>`}
+                </div>
+                <div class="sub">${String(session.sets.length)} ${session.sets.length === 1 ? "set" : "sets"} ·
+                  ${String(session.attendeeCount)} players ·
+                  ${String(session.lineupCount)} ${session.lineupCount === 1 ? "lineup" : "lineups"}</div>
+                <div class="scores">${scores}</div>
+              </button>`;
+          })
+          .join("")}</div>`;
+
+  return `<div class="pool">${shell("sessions", model, `<h1>Sessions</h1>${body}`)}</div>`;
+}
+
+/** One session, shown whole: every set, both rosters, and what it moved (#35). */
+export function sessionViewHtml(session: SessionView): string {
+  const sideHtml = (players: SetPlayer[], short: boolean, won: boolean): string =>
+    `<div class="side${won ? " won" : ""}">
+      <div class="side-head">${won ? "won" : "lost"}${short ? ` · <span class="short">a player down</span>` : ""}</div>
+      ${players
+        .map(
+          (player) =>
+            `<div class="side-player"><span class="nm">${esc(player.name)}</span>
+              <span class="delta ${player.delta >= 0 ? "up" : "down"}">${signed(player.delta)}</span></div>`,
+        )
+        .join("")}
     </div>`;
+
+  const sets = session.sets
+    .map((set, position) => {
+      const newLineup = position === 0 || set.lineupSeq !== (session.sets[position - 1] as SetView).lineupSeq;
+      const rebalanceNote =
+        newLineup && position > 0
+          ? `<div class="rebalance">Teams rebalanced — lineup ${String(set.lineupSeq)}</div>`
+          : "";
+      return `${rebalanceNote}
+        <div class="set">
+          <div class="set-head">
+            <span class="eyebrow">Set ${String(set.index + 1)}</span>
+            <span class="set-score">${String(set.points[0])}<span class="dash">–</span>${String(set.points[1])}</span>
+          </div>
+          <div class="sides">
+            ${sideHtml(set.sides[0], set.shortHanded === "a", set.winner === "a")}
+            ${sideHtml(set.sides[1], set.shortHanded === "b", set.winner === "b")}
+          </div>
+        </div>`;
+    })
+    .join("");
+
+  return `<div class="session-detail">
+      <button class="back" data-back>← Sessions</button>
+      <h1>${esc(session.label)}</h1>
+      <p class="sub">${String(session.sets.length)} ${session.sets.length === 1 ? "set" : "sets"} ·
+        ${String(session.attendeeCount)} players ·
+        ${String(session.lineupCount)} ${session.lineupCount === 1 ? "lineup" : "lineups"}${
+          session.closed ? "" : " · still being played"
+        }</p>
+      ${session.sets.length === 0 ? `<p class="empty">No sets recorded yet.</p>` : sets}
+      <p class="foot">The numbers beside each name are what that set did to their rating.</p>
+    </div>`;
+}
+
+/**
+ * How the rating works, written for the people being rated.
+ *
+ * The argument worth making is not "here is the formula" — it is why rating
+ * individuals from team results is defensible *here* when professional sports
+ * mostly can't do it. That hangs on the shuffling, which makes this page the
+ * one place the balancer's variety rule is explained as something other than
+ * a fairness nicety.
+ */
+export function aboutViewHtml(model: DashboardModel): string {
+  const body = `<h1>How the rating works</h1>
+
+    <p class="lead">Every set you play moves one number. Win against people rated above you and it
+      goes up a lot; lose to people rated below you and it drops. That number is what sorts the
+      teams each week, so the sides start out as even as the record allows.</p>
+
+    <h2>Why this is normally hard</h2>
+    <p>Rating <em>individuals</em> from <em>team</em> results has a catch. If the same people
+      always play together, there is no way to tell who is carrying whom — their results are
+      identical, so the maths cannot separate them. Statisticians call it collinearity.</p>
+    <p>That is why professional sports mostly don't use a personal Elo rating. A squad stays
+      largely the same all season, so the same five or eleven names keep appearing together.
+      The serious answers there are heavier machinery: <strong>Regularized Adjusted
+      Plus-Minus</strong>, which uses ridge regression across every lineup combination to pull
+      one player's contribution out of the noise, and <strong>TrueSkill</strong>, Microsoft's
+      Elo descendant built for Xbox Live, which carries an uncertainty figure alongside each
+      player's skill. Public basketball models like DARKO, EPM and the old FiveThirtyEight
+      RAPTOR are in that family.</p>
+
+    <h2>Why it works for us anyway</h2>
+    <p>Online games can get away with a simple personal rating because matchmaking throws you in
+      with different people every match. <strong>That is exactly our situation.</strong> The
+      teams are redrawn every Sunday and again mid-session whenever one side runs away with it,
+      so over a couple of months you will have played alongside and against nearly everyone in
+      the pool.</p>
+    <p>And the shuffling is not accidental. When several splits are equally balanced, the app
+      deliberately picks the one that puts you with team-mates you have <em>not</em> had
+      recently. That was built to keep the evenings varied — but it is also the thing that makes
+      these numbers mean anything, because it is what breaks the collinearity. <strong>The
+      reshuffling is not just fairer. It is what makes the rating possible.</strong></p>
+
+    <h2>What actually happens after a set</h2>
+    <ol class="steps">
+      <li>Each side's ratings are averaged. A side playing a player short gets credit for it.</li>
+      <li>That gives an expected result — say, your side "should" win this one 6 times in 10.</li>
+      <li>The actual result is compared to the expectation. Beating a stronger side moves more
+        than beating a weaker one; losing to a weaker side costs more.</li>
+      <li>The <em>margin</em> counts. 25–23 barely moves anything; 25–10 moves roughly half as
+        much again.</li>
+      <li>Your first dozen sets move faster, because the starting number was somebody's estimate
+        and the results should overrule it quickly.</li>
+    </ol>
+    <p>Your star band is just which stretch of the scale your number is in. It follows the number
+      immediately — there is no delay and no grace period.</p>
+
+    <h2>What it is not</h2>
+    <ul class="plain">
+      <li><strong>It is not a verdict on you.</strong> It is an estimate of how a side containing
+        you tends to do, from a few hours of volleyball.</li>
+      <li><strong>It is not precise yet.</strong> There are
+        ${String(model.sessions.reduce((total, session) => total + session.sets.length, 0))} sets
+        in the record. Ask again after a few months.</li>
+      <li><strong>It does not measure uncertainty.</strong> Proper systems like TrueSkill track
+        how sure they are about you; this one keeps a single number and just moves it faster
+        while you are new.</li>
+      <li><strong>It cannot see roles.</strong> A setter holding a side together and a hitter
+        finishing points look identical to it.</li>
+      <li><strong>Nothing happens on a week you miss.</strong> Your number only moves in sets you
+        actually played.</li>
+    </ul>
+    <p class="foot">Every number on this site is recomputed from the list of recorded sets each
+      time the page loads — nothing is stored. So a mistyped score, once fixed, corrects the
+      history as if it had never been wrong.</p>`;
+
+  return `<div class="pool prose">${shell("about", model, body)}</div>`;
 }
 
 /** Wire the chart's crosshair and tooltip. Pointer and touch both. */

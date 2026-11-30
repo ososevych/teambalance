@@ -127,12 +127,20 @@ export function renderChart(curve: RatingPoint[], seed: number, options: ChartOp
     ? `<text class="end-label" x="${(x(curve.length - 1) - 7).toFixed(1)}" y="${(y(last.rating) - 11).toFixed(1)}" text-anchor="end">${String(last.rating)}</text>`
     : "";
 
-  const hitWidth = innerW / Math.max(curve.length, 1);
+  // Hover targets, tiled edge to edge so there are no dead zones: each runs to
+  // the midpoint of its neighbours, rather than being a fixed width centred on
+  // the point, which left gaps whenever spacing exceeded that width.
+  //
+  // `fill="transparent"` is NOT decoration. An SVG rect with no fill paints
+  // BLACK, and these cover the entire plot — omitting it rendered the chart as
+  // opaque bars, which is exactly what shipped. Transparent still receives
+  // pointer events; `fill="none"` would not.
   const hits = curve
-    .map(
-      (_, i) =>
-        `<rect class="hit" data-index="${String(i)}" x="${(x(i) - hitWidth / 2).toFixed(1)}" y="${PAD.top}" width="${hitWidth.toFixed(1)}" height="${innerH}"/>`,
-    )
+    .map((_, i) => {
+      const left = i === 0 ? PAD.left : (x(i - 1) + x(i)) / 2;
+      const right = i === curve.length - 1 ? PAD.left + innerW : (x(i) + x(i + 1)) / 2;
+      return `<rect class="hit" data-index="${String(i)}" fill="transparent" x="${left.toFixed(1)}" y="${String(PAD.top)}" width="${Math.max(0, right - left).toFixed(1)}" height="${String(innerH)}"/>`;
+    })
     .join("");
 
   return {

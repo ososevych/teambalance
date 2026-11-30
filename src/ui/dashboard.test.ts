@@ -2,7 +2,15 @@
  * @vitest-environment jsdom
  */
 import { describe, expect, it } from "vitest";
-import { buildModel, ladderViewHtml, mountChart, profileHtml } from "./dashboard.js";
+import {
+  aboutViewHtml,
+  buildModel,
+  ladderViewHtml,
+  mountChart,
+  profileHtml,
+  sessionsViewHtml,
+  sessionViewHtml,
+} from "./dashboard.js";
 // `?raw` is declared by vite/client, so the bundle's own sources can be
 // inspected without pulling in Node types.
 import entrySrc from "../dashboard.ts?raw";
@@ -125,11 +133,171 @@ describe("the profile", () => {
     expect(host.querySelector("path.curve")).not.toBeNull();
   });
 
+  it("gives every rect in the chart an explicit fill", () => {
+    // The bug this exists for: the hover targets carried no `fill`, so they
+    // painted BLACK over the whole plot — five opaque bars with four gaps.
+    // The old test counted the rects and passed, because counting an element
+    // says nothing about whether it is visible and jsdom does not paint.
+    document.body.innerHTML = profileHtml(row);
+    const host = document.querySelector("[data-chart]") as HTMLElement;
+    Object.defineProperty(host, "clientWidth", { value: 338, configurable: true });
+    mountChart(host, row);
+
+    const rects = [...host.querySelectorAll("svg rect")];
+    expect(rects.length).toBeGreaterThan(0);
+    for (const rect of rects) {
+      // No rect may rely on the SVG default fill, which is black.
+      expect(rect.getAttribute("fill"), rect.getAttribute("class") ?? "(no class)").toBeTruthy();
+    }
+    for (const hit of host.querySelectorAll("svg rect.hit")) {
+      expect(hit.getAttribute("fill")).toBe("transparent");
+    }
+  });
+
+  it("tiles the hover targets edge to edge, with no dead zones", () => {
+    document.body.innerHTML = profileHtml(row);
+    const host = document.querySelector("[data-chart]") as HTMLElement;
+    Object.defineProperty(host, "clientWidth", { value: 338, configurable: true });
+    mountChart(host, row);
+
+    const hits = [...host.querySelectorAll("svg rect.hit")].map((r) => ({
+      left: Number(r.getAttribute("x")),
+      width: Number(r.getAttribute("width")),
+    }));
+    expect(hits.length).toBe(row.curve.length);
+    for (let i = 1; i < hits.length; i += 1) {
+      const previousRight = hits[i - 1]!.left + hits[i - 1]!.width;
+      expect(Math.abs(previousRight - hits[i]!.left)).toBeLessThan(0.2);
+    }
+  });
+
   it("says so plainly when a player has never played", () => {
     const fresh = model(db([]));
     const host = document.createElement("div");
     mountChart(host, fresh.rows[0]!);
     expect(host.textContent).toContain("starts at the first set played");
+  });
+});
+
+describe("sessions", () => {
+  const m = model(db([set(25, 10), set(20, 25), set(25, 22)]));
+
+  it("lists every session with its scores", () => {
+    document.body.innerHTML = sessionsViewHtml(m);
+    expect(document.querySelectorAll(".session-card")).toHaveLength(1);
+    expect(document.body.textContent).toContain("25–10");
+    expect(document.body.textContent).toContain("20–25");
+  });
+
+  it("marks a session still being played", () => {
+    document.body.innerHTML = sessionsViewHtml(model(db([set(25, 10)], false)));
+    expect(document.querySelector(".live-badge")).not.toBeNull();
+  });
+
+  it("shows newest first, so last Sunday is at the top", () => {
+    const two = db([set(25, 10)]);
+    two.sessions = [
+      { ...two.sessions[0]!, id: "2026-11-22", label: "Sun 22 Nov" },
+      { ...two.sessions[0]!, id: "2026-11-29", label: "Sun 29 Nov" },
+    ];
+    expect(model(two).sessions.map((s) => s.label)).toEqual(["Sun 29 Nov", "Sun 22 Nov"]);
+  });
+
+  it("shows each set with both rosters and what it did to each rating", () => {
+    document.body.innerHTML = sessionViewHtml(m.sessions[0]!);
+    expect(document.querySelectorAll(".set")).toHaveLength(3);
+    // Twelve players credited per set, each with a signed move.
+    expect(document.querySelectorAll(".set")[0]!.querySelectorAll(".side-player")).toHaveLength(12);
+    expect(document.querySelectorAll(".set")[0]!.querySelectorAll(".delta").length).toBe(12);
+  });
+
+  it("marks the winning side, and only one of them", () => {
+    document.body.innerHTML = sessionViewHtml(m.sessions[0]!);
+    const first = document.querySelectorAll(".set")[0]!;
+    expect(first.querySelectorAll(".side.won")).toHaveLength(1);
+  });
+
+  it("says when a side was a player down, because the score alone hides it", () => {
+    const short = db([
+      {
+        lineupSeq: 1,
+        sideA: { players: SIX_A.slice(0, 5), points: 25 },
+        sideB: { players: SIX_B, points: 20 },
+      },
+    ]);
+    document.body.innerHTML = sessionViewHtml(model(short).sessions[0]!);
+    expect(document.body.textContent).toContain("a player down");
+    expect(document.querySelectorAll(".short")).toHaveLength(1);
+  });
+
+  it("marks where the teams were rebalanced", () => {
+    const rebalanced = db([set(25, 10), set(25, 12)]);
+    rebalanced.sessions[0]!.sets[1]!.lineupSeq = 2;
+    rebalanced.sessions[0]!.lineups.push({ seq: 2, sideA: SIX_A, sideB: SIX_B });
+    document.body.innerHTML = sessionViewHtml(model(rebalanced).sessions[0]!);
+    expect(document.body.textContent).toContain("Teams rebalanced");
+  });
+
+  it("is reachable from a profile's history rows", () => {
+    const row = m.rows.find((r) => r.id === "a1")!;
+    document.body.innerHTML = profileHtml(row);
+    const link = document.querySelector(".history tr.row");
+    expect(link?.getAttribute("data-session")).toBe("2026-11-29");
+  });
+});
+
+describe("the explainer", () => {
+  const m = model(db([set(25, 10), set(20, 25), set(25, 22)]));
+
+  it("makes the argument that justifies the method, not just the formula", () => {
+    document.body.innerHTML = aboutViewHtml(m);
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("collinearity");
+    expect(text).toContain("TrueSkill");
+    expect(text).toContain("Plus-Minus");
+    // The point the whole page exists to make.
+    expect(text).toContain("what makes the rating possible");
+  });
+
+  it("is honest about the limits rather than only the mechanism", () => {
+    document.body.innerHTML = aboutViewHtml(m);
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("not a verdict on you");
+    expect(text).toContain("does not measure uncertainty");
+    expect(text).toContain("cannot see roles");
+  });
+
+  it("counts the real sets rather than claiming more evidence than exists", () => {
+    document.body.innerHTML = aboutViewHtml(m);
+    const flat = (document.body.textContent ?? "").replace(/\s+/g, " ");
+    expect(flat).toContain("There are 3 sets in the record");
+  });
+});
+
+describe("navigation", () => {
+  const m = model(db([set(25, 10)]));
+
+  it("offers the pool, the sessions and the explainer from every view", () => {
+    for (const html of [ladderViewHtml(m), sessionsViewHtml(m), aboutViewHtml(m)]) {
+      document.body.innerHTML = html;
+      expect([...document.querySelectorAll(".nav-item")].map((n) => n.getAttribute("data-view"))).toEqual([
+        "pool",
+        "sessions",
+        "about",
+      ]);
+    }
+  });
+
+  it("marks the current view for screen readers, not just visually", () => {
+    document.body.innerHTML = sessionsViewHtml(m);
+    expect(document.querySelector('[aria-current="page"]')?.getAttribute("data-view")).toBe("sessions");
+  });
+
+  it("points an organizer at the app that can host a session", () => {
+    document.body.innerHTML = ladderViewHtml(m);
+    const link = document.querySelector(".foot.host a");
+    expect(link?.getAttribute("href")).toBe("./");
+    expect(document.body.textContent).toContain("Hosting a session?");
   });
 });
 

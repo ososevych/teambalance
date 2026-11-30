@@ -1,11 +1,15 @@
 import { loadPublicDb, PublicReadError } from "./storage/publicRead.js";
 import {
+  aboutViewHtml,
   buildModel,
   ladderViewHtml,
   mountChart,
   profileHtml,
+  sessionsViewHtml,
+  sessionViewHtml,
   type DashboardModel,
   type Row,
+  type ViewName,
 } from "./ui/dashboard.js";
 
 /**
@@ -16,79 +20,114 @@ import {
  * Keeping it a separate bundle means no token-handling code is shipped here at
  * all — same origin, so not a hard sandbox, but nothing in this bundle reaches
  * for the PAT.
+ *
+ * Routing is entirely in the query string, so every view is a shareable link
+ * and the back button works: `?view=sessions`, `?player=<id>`, `?session=<id>`.
  */
 
 const root = document.getElementById("dashboard");
 if (!root) throw new Error("missing #dashboard");
 
-interface View {
-  model: DashboardModel | null;
+interface Route {
+  view: ViewName;
   playerId: string | null;
+  sessionId: string | null;
 }
 
-const view: View = { model: null, playerId: null };
+const VIEWS: ViewName[] = ["pool", "sessions", "about"];
 
-const playerFromUrl = (): string | null => new URLSearchParams(location.search).get("player");
-
-function setUrl(playerId: string | null): void {
+function routeFromUrl(): Route {
   const params = new URLSearchParams(location.search);
-  if (playerId === null) params.delete("player");
-  else params.set("player", playerId);
+  const asked = params.get("view");
+  return {
+    view: VIEWS.includes(asked as ViewName) ? (asked as ViewName) : "pool",
+    playerId: params.get("player"),
+    sessionId: params.get("session"),
+  };
+}
+
+function pushRoute(route: Route): void {
+  const params = new URLSearchParams();
+  if (route.playerId !== null) params.set("player", route.playerId);
+  else if (route.sessionId !== null) params.set("session", route.sessionId);
+  else if (route.view !== "pool") params.set("view", route.view);
   const query = params.toString();
-  history.pushState({ playerId }, "", query.length > 0 ? `?${query}` : location.pathname);
+  history.pushState(null, "", query.length > 0 ? `?${query}` : location.pathname);
 }
 
-function renderMessage(title: string, detail: string, retry: boolean): void {
-  root!.innerHTML = `<div class="pool"><header class="masthead"><div>
-      <div class="eyebrow">Sunday volleyball · Kraków</div><h1>${title}</h1></div></header>
-      <p class="notice">${detail}</p>
-      ${retry ? `<button class="cta" data-retry>Try again</button>` : ""}</div>`;
-  root!.querySelector("[data-retry]")?.addEventListener("click", () => void boot());
-}
+let model: DashboardModel | null = null;
+let route: Route = { view: "pool", playerId: null, sessionId: null };
 
-function render(): void {
-  const model = view.model;
-  if (!model) return;
+const go = (next: Partial<Route>): void => {
+  route = { view: "pool", playerId: null, sessionId: null, ...next };
+  pushRoute(route);
+  render();
+  window.scrollTo({ top: 0 });
+};
 
-  const row: Row | undefined =
-    view.playerId === null ? undefined : model.rows.find((candidate) => candidate.id === view.playerId);
-
-  if (!row) {
-    root!.innerHTML = ladderViewHtml(model);
-    root!.querySelectorAll<HTMLElement>(".row").forEach((element) => {
-      const open = (): void => {
-        view.playerId = element.dataset.player ?? null;
-        setUrl(view.playerId);
-        render();
-        window.scrollTo({ top: 0 });
-      };
-      element.addEventListener("click", open);
+/** Rows and session cards are both "tap to open", by click or keyboard. */
+function wireOpeners(scope: HTMLElement): void {
+  scope.querySelectorAll<HTMLElement>("[data-player], [data-session], [data-view]").forEach((element) => {
+    const open = (): void => {
+      const { player, session, view } = element.dataset;
+      if (player !== undefined) go({ playerId: player });
+      else if (session !== undefined) go({ sessionId: session });
+      else if (view !== undefined) go({ view: view as ViewName });
+    };
+    element.addEventListener("click", open);
+    if (element.tagName !== "BUTTON") {
       element.addEventListener("keydown", (event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           open();
         }
       });
-    });
-    return;
+    }
+  });
+}
+
+function renderMessage(title: string, detail: string, retry: boolean): void {
+  root!.innerHTML = `<div class="pool"><header class="masthead">
+      <div class="eyebrow">Sunday volleyball · Kraków</div></header>
+      <h1>${title}</h1>
+      <p class="notice">${detail}</p>
+      ${retry ? `<button class="cta" data-retry>Try again</button>` : ""}
+      <p class="foot host">Hosting a session? <a href="./">Open the organizer app →</a></p></div>`;
+  root!.querySelector("[data-retry]")?.addEventListener("click", () => void boot());
+}
+
+function render(): void {
+  if (!model) return;
+
+  const player: Row | undefined =
+    route.playerId === null ? undefined : model.rows.find((row) => row.id === route.playerId);
+  const session = route.sessionId === null ? undefined : model.sessions.find((s) => s.id === route.sessionId);
+
+  if (player) {
+    root!.innerHTML = profileHtml(player);
+    const host = root!.querySelector("[data-chart]");
+    if (host instanceof HTMLElement) mountChart(host, player);
+    root!.querySelector("[data-back]")?.addEventListener("click", () => go({}));
+  } else if (session) {
+    root!.innerHTML = sessionViewHtml(session);
+    root!.querySelector("[data-back]")?.addEventListener("click", () => go({ view: "sessions" }));
+  } else if (route.view === "sessions") {
+    root!.innerHTML = sessionsViewHtml(model);
+  } else if (route.view === "about") {
+    root!.innerHTML = aboutViewHtml(model);
+  } else {
+    root!.innerHTML = ladderViewHtml(model);
   }
 
-  root!.innerHTML = profileHtml(row);
-  root!.querySelector("[data-back]")?.addEventListener("click", () => {
-    view.playerId = null;
-    setUrl(null);
-    render();
-  });
-  const host = root!.querySelector("[data-chart]");
-  if (host instanceof HTMLElement) mountChart(host, row);
+  wireOpeners(root!);
 }
 
 async function boot(): Promise<void> {
   root!.innerHTML = `<div class="pool"><p class="notice">Loading the standings…</p></div>`;
   try {
     const loaded = await loadPublicDb();
-    view.model = buildModel(loaded);
-    view.playerId = playerFromUrl();
+    model = buildModel(loaded);
+    route = routeFromUrl();
     render();
   } catch (error) {
     renderMessage(
@@ -102,7 +141,7 @@ async function boot(): Promise<void> {
 }
 
 addEventListener("popstate", () => {
-  view.playerId = playerFromUrl();
+  route = routeFromUrl();
   render();
 });
 
@@ -111,7 +150,7 @@ addEventListener("resize", () => {
   // Only the chart depends on width, and it is re-measured on render.
   window.clearTimeout(resizeTimer);
   resizeTimer = window.setTimeout(() => {
-    if (view.playerId !== null) render();
+    if (route.playerId !== null) render();
   }, 120);
 });
 

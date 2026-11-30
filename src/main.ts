@@ -13,10 +13,13 @@ function renderTokenScreen(error?: string): void {
   const pad = screen.firstElementChild as HTMLElement;
 
   pad.append(
-    el(`<div><div class="eyebrow">teambalance</div><h1>Paste your access token</h1></div>`),
-    el(`<p class="muted" style="margin:0">The app writes your sessions straight into a private
-        GitHub repo, so it needs a token. It is stored only on this phone and never leaves it
-        except to talk to GitHub.</p>`),
+    el(`<div><div class="eyebrow">teambalance · hosting</div><h1>Paste your access token</h1></div>`),
+    el(`<p class="muted" style="margin:0">This is the <strong>organizer</strong> side — recording
+        attendance, teams and scores. It writes straight into the data repo, so it needs a token
+        of your own. The token is stored only on this phone and never leaves it except to talk
+        to GitHub.</p>`),
+    el(`<p class="muted" style="margin:0">Just here to look at ratings? That is the
+        <a href="./dashboard.html">players' dashboard</a> — no token needed.</p>`),
   );
 
   if (error !== undefined) pad.append(el(`<div class="notice">${text(error)}</div>`));
@@ -43,14 +46,26 @@ function renderTokenScreen(error?: string): void {
   pad.append(save);
 
   pad.append(el(`<div class="card">
-      <h2>Making one</h2>
+      <h2>Getting a token — about two minutes</h2>
+      <p class="muted" style="margin:0 0 10px">
+        Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank"
+        rel="noopener noreferrer">github.com/settings/personal-access-tokens/new</a>
+        and fill in four fields. Everything else can stay as it is.</p>
       <ol class="steps">
-        <li>GitHub &rarr; Settings &rarr; Developer settings &rarr; Personal access tokens &rarr; Fine-grained tokens.</li>
-        <li>Repository access: <strong>only</strong> <code>${DATA_REPO.owner}/${DATA_REPO.repo}</code>.</li>
-        <li>Permissions: <code>Contents: Read and write</code>. Nothing else.</li>
-        <li>Expiry: 1 year — and set a calendar reminder a week before, so renewal is scheduled rather than discovered.</li>
-        <li>Save it in your password manager. That is the recovery plan when this phone forgets it.</li>
+        <li><strong>Resource owner:</strong> <code>${DATA_REPO.owner}</code> — not your own
+          account. The data lives in the organization, and a fine-grained token can only reach
+          repos owned by whoever you pick here.</li>
+        <li><strong>Repository access:</strong> only selected repositories &rarr;
+          <code>${DATA_REPO.repo}</code>.</li>
+        <li><strong>Permissions:</strong> Repository permissions &rarr; <code>Contents</code>
+          &rarr; <strong>Read and write</strong>. Nothing else is needed.</li>
+        <li><strong>Expiration:</strong> 1 year, and put a reminder in your calendar a week
+          before — otherwise it expires on a Sunday morning.</li>
       </ol>
+      <p class="muted" style="margin:10px 0 0">Press <strong>Generate token</strong>, copy it,
+        paste it above. Save a copy in your password manager: that is the recovery plan when this
+        phone forgets it. If it ever leaks, revoke it on the same page — the worst anyone can do
+        with it is edit volleyball scores.</p>
     </div>`));
 
   app!.append(screen);
