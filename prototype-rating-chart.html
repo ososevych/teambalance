@@ -1,0 +1,844 @@
+<title>Rating chart prototype — teambalance</title>
+
+<!--
+  PROTOTYPE — throwaway. Branch `prototype/rating-chart`, never merged.
+  Resolves: #31 "Prototype the Codeforces-style rating chart, with the band
+  stabilizers live".
+
+  Three variants of the player-facing rating chart, switchable via `?variant=`
+  and the floating bar: A chart-hero, B card-stack, C ladder-and-detail.
+
+  The band machinery below (bandOf / evaluateBand / STAR_THRESHOLDS /
+  HYSTERESIS / DEMOTION_LAG) is copied VERBATIM from src/core/stars.ts and
+  src/core/constants.ts. That is the point of this prototype: the
+  contradictions it shows are the real ones, not an approximation.
+
+  Names are invented. Real names live only in the private data repo.
+-->
+
+<style>
+  :root {
+    --ink: #16191d;
+    --ink-2: #5a6472;
+    --ink-3: #8b94a3;
+    --surface: #fcfcfb;
+    --surface-2: #f4f5f7;
+    --surface-3: #eceef2;
+    --line: #dcdfe5;
+    --accent: #1f6feb;
+    --accent-ink: #ffffff;
+    --curve: #11324f;
+    --warn-bg: #fff4e2;
+    --warn-ink: #7a4b06;
+    --warn-line: #e9b765;
+    --win: #1a7f52;
+    --loss: #b4454b;
+
+    /* Ordinal zone ramp: one hue, light -> dark as the band rises.
+       Backgrounds only, so they stay pale enough for the curve to read. */
+    --z1: #f1f3f6;
+    --z2: #e2ebf4;
+    --z3: #cfe0f0;
+    --z4: #b4d1ea;
+    --z5: #95c0e2;
+
+    --radius: 14px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+
+  :root[data-zones="cf"] {
+    /* Codeforces hues at low alpha. The validator flags two real problems with
+       these: #808080 fails the chroma floor (it reads as gray because it IS
+       gray) and #03A89E sits at 2.88:1 contrast, below the 3:1 floor. */
+    --z1: rgba(128, 128, 128, 0.18);
+    --z2: rgba(0, 128, 0, 0.18);
+    --z3: rgba(3, 168, 158, 0.20);
+    --z4: rgba(0, 0, 255, 0.14);
+    --z5: rgba(170, 0, 170, 0.16);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ink: #e8ebef;
+      --ink-2: #a2abb9;
+      --ink-3: #6f7886;
+      --surface: #11141a;
+      --surface-2: #171b22;
+      --surface-3: #1e232c;
+      --line: #2a303a;
+      --accent: #4c8ef7;
+      --accent-ink: #0a0d12;
+      --curve: #cfe3f7;
+      --warn-bg: #2d2309;
+      --warn-ink: #f0cd8c;
+      --warn-line: #6b5212;
+      --win: #52c08a;
+      --loss: #e0797f;
+      --z1: #1a1e25;
+      --z2: #1b2531;
+      --z3: #1c2d3f;
+      --z4: #1d364d;
+      --z5: #1e3f5c;
+    }
+    :root:not([data-theme="light"])[data-zones="cf"] {
+      --z1: rgba(128, 128, 128, 0.22);
+      --z2: rgba(0, 160, 0, 0.20);
+      --z3: rgba(3, 198, 186, 0.18);
+      --z4: rgba(70, 90, 255, 0.22);
+      --z5: rgba(200, 60, 200, 0.20);
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --ink: #e8ebef;
+    --ink-2: #a2abb9;
+    --ink-3: #6f7886;
+    --surface: #11141a;
+    --surface-2: #171b22;
+    --surface-3: #1e232c;
+    --line: #2a303a;
+    --accent: #4c8ef7;
+    --accent-ink: #0a0d12;
+    --curve: #cfe3f7;
+    --warn-bg: #2d2309;
+    --warn-ink: #f0cd8c;
+    --warn-line: #6b5212;
+    --win: #52c08a;
+    --loss: #e0797f;
+    --z1: #1a1e25;
+    --z2: #1b2531;
+    --z3: #1c2d3f;
+    --z4: #1d364d;
+    --z5: #1e3f5c;
+  }
+
+  * { box-sizing: border-box; }
+
+  /* Digits that sit in columns must not jitter between values. */
+  .rating-now, .rt, .delta, .pill, .dtable, table.sessions td, .ladder .rank {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Wide content scrolls inside its own box; the body never scrolls sideways. */
+  .scroll-x { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+  }
+
+  body {
+    margin: 0;
+    padding: 0 0 92px;
+    background: var(--surface);
+    color: var(--ink);
+    font: 15px/1.5 var(--sans);
+    -webkit-text-size-adjust: 100%;
+  }
+
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 14px; }
+
+  .proto-banner {
+    background: var(--warn-bg);
+    color: var(--warn-ink);
+    border-bottom: 1px solid var(--warn-line);
+    padding: 7px 14px;
+    font-size: 12px;
+    letter-spacing: 0.02em;
+  }
+  .proto-banner strong { font-weight: 650; }
+
+  h1 { font-size: 21px; line-height: 1.25; margin: 0; font-weight: 640; letter-spacing: -0.01em; }
+  h2 { font-size: 15px; margin: 0 0 10px; font-weight: 640; color: var(--ink); }
+  .eyebrow {
+    font-size: 11px; text-transform: uppercase; letter-spacing: 0.09em;
+    color: var(--ink-3); font-weight: 600;
+  }
+  .muted { color: var(--ink-2); }
+  .tiny { font-size: 12px; }
+
+  .card {
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 14px;
+  }
+  .card + .card { margin-top: 10px; }
+
+  /* ---------- player header ---------- */
+  .phead { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .avatar {
+    width: 44px; height: 44px; border-radius: 50%;
+    background: var(--surface-3); color: var(--ink-2);
+    display: grid; place-items: center;
+    font-weight: 650; font-size: 15px; flex: none;
+    border: 1px solid var(--line);
+  }
+  .phead-main { min-width: 0; flex: 1 1 140px; }
+  .phead-name { font-size: 17px; font-weight: 640; }
+  .rating-now { font: 600 25px/1 var(--mono); letter-spacing: -0.02em; }
+  .stars { letter-spacing: 1px; font-size: 14px; }
+  .stars .on { color: var(--ink); }
+  .stars .off { color: var(--ink-3); }
+
+  .chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 9px; border-radius: 999px;
+    font-size: 12px; font-weight: 600;
+    background: var(--surface-3); color: var(--ink-2);
+    border: 1px solid var(--line);
+    white-space: nowrap;
+  }
+  .chip.fire { background: transparent; }
+
+  .clash {
+    margin-top: 12px;
+    background: var(--warn-bg);
+    border: 1px solid var(--warn-line);
+    color: var(--warn-ink);
+    border-radius: 11px;
+    padding: 10px 12px;
+    font-size: 13px;
+  }
+  .clash b { font-weight: 680; }
+  .clash .why { display: block; margin-top: 3px; opacity: 0.85; font-size: 12px; }
+
+  /* ---------- chart ---------- */
+  .chart-hold { position: relative; margin-top: 12px; }
+  svg.chart { display: block; width: 100%; height: auto; touch-action: pan-y; }
+  .zkey { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
+  .zkey div {
+    font-size: 11px; color: var(--ink-2);
+    padding: 3px 7px; border-radius: 6px; border: 1px solid var(--line);
+    display: flex; align-items: center; gap: 5px;
+  }
+  .zkey i { width: 11px; height: 11px; border-radius: 3px; display: block; border: 1px solid rgba(0,0,0,.08); }
+
+  .tip {
+    position: absolute; pointer-events: none; z-index: 5;
+    background: var(--ink); color: var(--surface);
+    border-radius: 9px; padding: 7px 9px;
+    font-size: 12px; line-height: 1.35;
+    box-shadow: 0 6px 18px rgba(0,0,0,.22);
+    opacity: 0; transition: opacity .09s;
+    white-space: nowrap;
+  }
+  .tip.on { opacity: 1; }
+  .tip .big { font: 600 14px/1.2 var(--mono); display: block; }
+
+  /* ---------- session list / cards ---------- */
+  table.sessions { width: 100%; border-collapse: collapse; font-size: 14px; }
+  table.sessions th {
+    text-align: left; font-size: 11px; text-transform: uppercase;
+    letter-spacing: 0.07em; color: var(--ink-3); font-weight: 600;
+    padding: 0 8px 7px 0; border-bottom: 1px solid var(--line);
+  }
+  table.sessions td { padding: 10px 8px 10px 0; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  table.sessions tr:last-child td { border-bottom: 0; }
+
+  .pills { display: flex; gap: 4px; flex-wrap: wrap; }
+  .pill {
+    font: 600 11px/1 var(--mono);
+    padding: 4px 6px; border-radius: 5px;
+    border: 1px solid var(--line); color: var(--ink-2);
+    background: var(--surface);
+  }
+  .pill.w { color: var(--win); border-color: color-mix(in srgb, var(--win) 35%, var(--line)); }
+  .pill.l { color: var(--loss); border-color: color-mix(in srgb, var(--loss) 35%, var(--line)); }
+
+  .delta { font: 600 13px/1 var(--mono); }
+  .delta.up { color: var(--win); }
+  .delta.dn { color: var(--loss); }
+
+  .scard { border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: var(--surface-2); }
+  .scard + .scard { margin-top: 8px; }
+  .scard-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+  .badges { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 9px; }
+  .badge {
+    font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px;
+    background: var(--surface-3); border: 1px solid var(--line); color: var(--ink-2);
+  }
+
+  /* ---------- ladder ---------- */
+  .ladder { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .ladder th {
+    text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .07em;
+    color: var(--ink-3); font-weight: 600; padding: 0 8px 7px 0; border-bottom: 1px solid var(--line);
+  }
+  .ladder td { padding: 9px 8px 9px 0; border-bottom: 1px solid var(--line); }
+  .ladder tr:last-child td { border-bottom: 0; }
+  .ladder tr.row { cursor: pointer; }
+  .ladder tr.row:hover td { background: var(--surface-3); }
+  .ladder tr.sel td { background: var(--surface-3); }
+  .ladder .rank { font: 600 12px/1 var(--mono); color: var(--ink-3); width: 1%; }
+  .ladder .nm { font-weight: 600; }
+  .ladder .rt { font: 600 14px/1 var(--mono); text-align: right; }
+  .split { display: grid; gap: 12px; grid-template-columns: 1fr; }
+  @media (min-width: 880px) { .split { grid-template-columns: 420px 1fr; align-items: start; } }
+
+  /* ---------- data table view ---------- */
+  .dtable { width: 100%; border-collapse: collapse; font-size: 12px; font-family: var(--mono); }
+  .dtable th, .dtable td { padding: 5px 8px 5px 0; border-bottom: 1px solid var(--line); text-align: left; }
+  .dtable th { color: var(--ink-3); font-weight: 600; }
+
+  /* ---------- switcher ---------- */
+  .bar {
+    position: fixed; z-index: 50; left: 50%; bottom: 14px; transform: translateX(-50%);
+    display: flex; align-items: stretch; gap: 2px;
+    background: var(--ink); color: var(--surface);
+    border-radius: 999px; padding: 4px;
+    box-shadow: 0 10px 28px rgba(0,0,0,.3);
+    font-size: 13px; max-width: calc(100vw - 20px);
+  }
+  .bar button {
+    appearance: none; border: 0; cursor: pointer;
+    background: transparent; color: inherit;
+    font: inherit; padding: 7px 11px; border-radius: 999px;
+    display: flex; align-items: center; gap: 6px; white-space: nowrap;
+  }
+  .bar button:hover { background: rgba(255,255,255,.14); }
+  .bar .vname { font-weight: 640; min-width: 112px; justify-content: center; }
+  .bar .sep { width: 1px; background: rgba(255,255,255,.2); margin: 5px 3px; }
+  .bar button.act { background: var(--accent); color: var(--accent-ink); }
+</style>
+
+<div class="proto-banner">
+  <strong>PROTOTYPE</strong> — throwaway, branch <code>prototype/rating-chart</code>, never merged.
+  Invented names. Band machinery copied verbatim from <code>src/core/stars.ts</code>, so the
+  contradictions below are real.
+</div>
+
+<div class="wrap" id="app"></div>
+<div class="bar" id="bar"></div>
+
+<script>
+/* ===================================================================
+   1. THE REAL MACHINERY — verbatim from src/core/constants.ts + stars.ts
+   =================================================================== */
+const STAR_THRESHOLDS = [1275, 1425, 1575, 1725];
+const HYSTERESIS = 25;
+const DEMOTION_LAG = 1;
+const MIN_STARS = 1;
+const MAX_STARS = STAR_THRESHOLDS.length + 1;
+
+const bandOf = (rating) => MIN_STARS + STAR_THRESHOLDS.filter((t) => rating >= t).length;
+
+const lowerBoundOf = (stars) =>
+  stars <= MIN_STARS ? Number.NEGATIVE_INFINITY : STAR_THRESHOLDS[stars - 2];
+
+function evaluateBand(rating, state) {
+  let stars = state.stars;
+  let promoted = false;
+  while (stars < MAX_STARS && rating >= lowerBoundOf(stars + 1) + HYSTERESIS) {
+    stars += 1;
+    promoted = true;
+  }
+  if (promoted) return { stars, demotionPending: 0 };
+  const qualifies = stars > MIN_STARS && rating <= lowerBoundOf(stars) - HYSTERESIS;
+  if (!qualifies) return { stars, demotionPending: 0 };
+  const pending = state.demotionPending + 1;
+  if (pending > DEMOTION_LAG) return { stars: stars - 1, demotionPending: 0 };
+  return { stars, demotionPending: pending };
+}
+
+/* ===================================================================
+   2. STUB DATA — shaped to force the disagreement (#31)
+   =================================================================== */
+const SESSIONS = ["Sun 9 Nov", "Sun 16 Nov", "Sun 23 Nov", "Sun 29 Nov"];
+
+// Rating after each set. 4 sessions x 5 sets. Handcrafted for the first three.
+const HAND = {
+  Marek: { seed: 1500, note: "hysteresis", r: [
+    1512,1524,1538,1550,1562,  1570,1558,1572,1581,1588,
+    1579,1585,1576,1584,1590,  1596,1588,1594,1599,1590 ] },
+  Vadim: { seed: 1650, note: "demotion lag", r: [
+    1638,1626,1612,1600,1592,  1580,1568,1560,1548,1544,
+    1552,1560,1566,1558,1560,  1554,1548,1556,1550,1548 ] },
+  Cheba: { seed: 1500, note: "", r: [
+    1494,1502,1510,1504,1512,  1520,1526,1534,1542,1550,
+    1544,1536,1546,1554,1548,  1556,1562,1554,1560,1566 ] },
+};
+
+// A few more so the ladder reads like a real pool. Deterministic jitter.
+const EXTRA = [
+  ["Tomek", 1650], ["Ola", 1350], ["Pawel", 1500],
+  ["Zofia", 1500], ["Kuba", 1350], ["Ania", 1650],
+];
+function jitter(seedStr) {
+  let h = 0;
+  for (const ch of seedStr) h = (h * 31 + ch.charCodeAt(0)) % 100000;
+  return () => { h = (h * 1103515245 + 12345) % 2147483648; return h / 2147483648; };
+}
+
+function buildPlayer(name, seed, ratings, note) {
+  // Per-set result inferred from the direction the rating moved: self-consistent,
+  // and enough to show W/L pills, streaks and a clean sweep.
+  const sets = [];
+  let prev = seed;
+  ratings.forEach((rating, i) => {
+    sets.push({
+      i,
+      session: Math.floor(i / 5),
+      rating,
+      delta: rating - prev,
+      won: rating > prev,
+    });
+    prev = rating;
+  });
+
+  // Replay the bands at each session boundary, IN ORDER (ADR 0002).
+  let state = { stars: bandOf(seed), demotionPending: 0 };
+  const history = SESSIONS.map((label, s) => {
+    const mine = sets.filter((x) => x.session === s);
+    const before = { ...state };
+    state = evaluateBand(mine[mine.length - 1].rating, state);
+    return {
+      s, label, sets: mine,
+      starsBefore: before.stars,
+      starsAfter: state.stars,
+      pendingAfter: state.demotionPending,
+      won: mine.filter((x) => x.won).length,
+      lost: mine.filter((x) => !x.won).length,
+      ratingEnd: mine[mine.length - 1].rating,
+      delta: mine[mine.length - 1].rating - (s === 0 ? seed : sets[s * 5 - 1].rating),
+    };
+  });
+
+  // Current streak: consecutive wins at the tail. Only a loss breaks it (#30).
+  let streak = 0;
+  for (let i = sets.length - 1; i >= 0; i -= 1) { if (sets[i].won) streak += 1; else break; }
+  let best = 0, run = 0;
+  for (const x of sets) { run = x.won ? run + 1 : 0; best = Math.max(best, run); }
+
+  return {
+    name, seed, sets, history, note,
+    rating: sets[sets.length - 1].rating,
+    stars: state.stars,
+    pending: state.demotionPending,
+    streak, best,
+    zone: bandOf(sets[sets.length - 1].rating),
+  };
+}
+
+const PLAYERS = [
+  ...Object.entries(HAND).map(([n, v]) => buildPlayer(n, v.seed, v.r, v.note)),
+  ...EXTRA.map(([n, seed]) => {
+    const rnd = jitter(n);
+    let cur = seed;
+    const r = Array.from({ length: 20 }, () => {
+      cur = Math.round(cur + (rnd() - 0.46) * 34);
+      return cur;
+    });
+    return buildPlayer(n, seed, r, "");
+  }),
+].sort((a, b) => b.rating - a.rating);
+
+/* ===================================================================
+   3. SMALL VIEW HELPERS
+   =================================================================== */
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const initials = (n) => n.slice(0, 2).toUpperCase();
+const starHtml = (n) =>
+  `<span class="stars" aria-label="${n} of 5 stars"><span class="on">${"★".repeat(n)}</span><span class="off">${"☆".repeat(5 - n)}</span></span>`;
+const fireHtml = (streak, compact) => {
+  if (streak < 5) return "";
+  const tier = streak >= 15 ? 3 : streak >= 10 ? 2 : 1;
+  return compact
+    ? `<span class="chip fire">\u{1F525}${streak}</span>`
+    : `<span class="chip fire">${"\u{1F525}".repeat(tier)} ${streak}</span>`;
+};
+const signed = (n) => (n > 0 ? `+${n}` : String(n));
+
+const ZONE_LABEL = ["<1275", "1275–1425", "1425–1575", "1575–1725", "≥1725"];
+
+function zoneKey() {
+  return `<div class="zkey">${[1, 2, 3, 4, 5]
+    .map((b) => `<div><i style="background:var(--z${b})"></i>${b}★ <span class="muted">${ZONE_LABEL[b - 1]}</span></div>`)
+    .join("")}</div>`;
+}
+
+/**
+ * The whole reason this prototype exists: does the zone the curve sits in
+ * agree with the badge the player is shown?
+ */
+function clashFor(p) {
+  if (p.zone === p.stars) return "";
+  const why = p.pending > 0
+    ? `Demotion lag: they fell below the ${p.stars}★ floor but keep the star until a second consecutive qualifying session. <code>demotionPending = ${p.pending}</code>.`
+    : p.zone > p.stars
+      ? `Hysteresis: promotion needs ${lowerBoundOf(p.stars + 1) + HYSTERESIS}, not ${lowerBoundOf(p.stars + 1)}. They are ${lowerBoundOf(p.stars + 1) + HYSTERESIS - p.rating} short.`
+      : `Hysteresis: demotion needs a fall to ${lowerBoundOf(p.stars) - HYSTERESIS} before the band even starts to qualify.`;
+  return `<div class="clash">
+      <b>The curve says ${p.zone}★. The badge says ${p.stars}★.</b>
+      <span class="why">${why}</span>
+    </div>`;
+}
+
+/* ===================================================================
+   4. THE CHART
+   =================================================================== */
+function chart(p, opts) {
+  const o = Object.assign({ h: 260, dots: true }, opts || {});
+  const W = o.w, H = o.h;
+  const m = { t: 10, r: 46, b: 30, l: 42 };
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+
+  const vals = p.sets.map((s) => s.rating).concat([p.seed]);
+  let lo = Math.min(...vals) - 45, hi = Math.max(...vals) + 45;
+  const y = (v) => m.t + ih - ((v - lo) / (hi - lo)) * ih;
+  const x = (i) => m.l + (p.sets.length === 1 ? iw / 2 : (i / (p.sets.length - 1)) * iw);
+
+  // Zone bands, clipped to the visible domain.
+  const edges = [-Infinity, ...STAR_THRESHOLDS, Infinity];
+  let bands = "";
+  for (let b = 0; b < 5; b += 1) {
+    const top = Math.min(hi, edges[b + 1] === Infinity ? hi : edges[b + 1]);
+    const bot = Math.max(lo, edges[b] === -Infinity ? lo : edges[b]);
+    if (top <= bot) continue;
+    bands += `<rect x="${m.l}" y="${y(top).toFixed(1)}" width="${iw}" height="${(y(bot) - y(top)).toFixed(1)}" fill="var(--z${b + 1})"/>`;
+    if (y(bot) - y(top) > 15) {
+      bands += `<text x="${W - m.r + 7}" y="${((y(top) + y(bot)) / 2 + 4).toFixed(1)}" font-size="11" fill="var(--ink-3)">${b + 1}★</text>`;
+    }
+  }
+
+  // Threshold lines, so the boundary the badge argues about is visible.
+  let thresh = "";
+  for (const t of STAR_THRESHOLDS) {
+    if (t <= lo || t >= hi) continue;
+    thresh += `<line x1="${m.l}" x2="${W - m.r}" y1="${y(t).toFixed(1)}" y2="${y(t).toFixed(1)}" stroke="var(--line)" stroke-width="1" stroke-dasharray="3 3"/>`;
+    thresh += `<text x="${m.l - 6}" y="${(y(t) + 3.5).toFixed(1)}" font-size="10" fill="var(--ink-3)" text-anchor="end">${t}</text>`;
+  }
+
+  // Session separators + labels.
+  let seps = "";
+  for (let s = 1; s < SESSIONS.length; s += 1) {
+    const xa = (x(s * 5 - 1) + x(s * 5)) / 2;
+    seps += `<line x1="${xa.toFixed(1)}" x2="${xa.toFixed(1)}" y1="${m.t}" y2="${m.t + ih}" stroke="var(--line)" stroke-width="1"/>`;
+  }
+  for (let s = 0; s < SESSIONS.length; s += 1) {
+    const xc = (x(s * 5) + x(s * 5 + 4)) / 2;
+    const label = W < 520 ? SESSIONS[s].replace("Sun ", "") : SESSIONS[s];
+    seps += `<text x="${xc.toFixed(1)}" y="${H - 9}" font-size="10.5" fill="var(--ink-3)" text-anchor="middle">${label}</text>`;
+  }
+
+  const path = p.sets.map((s, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(s.rating).toFixed(1)}`).join(" ");
+
+  let dots = "";
+  if (o.dots) {
+    dots = p.sets
+      .map((s, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(s.rating).toFixed(1)}" r="4.2"
+          fill="var(--curve)" stroke="var(--surface-2)" stroke-width="2"/>`)
+      .join("");
+  }
+
+  // Selective direct labels only: first and last. Never one per point.
+  const last = p.sets[p.sets.length - 1];
+  const labels = `
+    <text x="${(x(p.sets.length - 1) - 6).toFixed(1)}" y="${(y(last.rating) - 11).toFixed(1)}"
+          font-size="12" font-weight="600" fill="var(--ink)" text-anchor="end">${last.rating}</text>`;
+
+  const hit = p.sets
+    .map((s, i) => `<rect class="hit" data-i="${i}" x="${(x(i) - iw / (p.sets.length * 2)).toFixed(1)}" y="${m.t}"
+        width="${(iw / p.sets.length).toFixed(1)}" height="${ih}" fill="transparent"/>`)
+    .join("");
+
+  return {
+    svg: `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img"
+        aria-label="Rating after each set for ${esc(p.name)}, with star bands as zones">
+      ${bands}${thresh}${seps}
+      <path d="${path}" fill="none" stroke="var(--curve)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+      ${dots}${labels}
+      <line class="cross" x1="0" x2="0" y1="${m.t}" y2="${m.t + ih}" stroke="var(--accent)" stroke-width="1" opacity="0"/>
+      ${hit}
+    </svg>`,
+    xy: (i) => ({ cx: x(i), cy: y(p.sets[i].rating) }),
+    W, H,
+  };
+}
+
+function mountChart(host, p, opts) {
+  const w = Math.max(300, Math.min(host.clientWidth || 340, 960));
+  const c = chart(p, Object.assign({ w }, opts));
+  host.innerHTML = `<div class="chart-hold">${c.svg}<div class="tip" id="tip"></div></div>`;
+  const hold = host.querySelector(".chart-hold");
+  const svg = hold.querySelector("svg");
+  const tip = hold.querySelector(".tip");
+  const cross = svg.querySelector(".cross");
+
+  const show = (i) => {
+    const s = p.sets[i];
+    const { cx, cy } = c.xy(i);
+    const px = (cx / c.W) * hold.clientWidth;
+    const py = (cy / c.H) * (hold.clientWidth * (c.H / c.W));
+    cross.setAttribute("x1", cx); cross.setAttribute("x2", cx);
+    cross.setAttribute("opacity", "0.55");
+    tip.innerHTML = `<span class="big">${s.rating} <span style="opacity:.7;font-size:11px">${signed(s.delta)}</span></span>
+      set ${(i % 5) + 1} of ${SESSIONS[s.session]} · ${s.won ? "won" : "lost"}`;
+    tip.classList.add("on");
+    const tw = tip.offsetWidth;
+    tip.style.left = `${Math.max(2, Math.min(px - tw / 2, hold.clientWidth - tw - 2))}px`;
+    tip.style.top = `${Math.max(0, py - tip.offsetHeight - 12)}px`;
+  };
+  const hide = () => { tip.classList.remove("on"); cross.setAttribute("opacity", "0"); };
+
+  svg.querySelectorAll(".hit").forEach((r) => {
+    const i = Number(r.dataset.i);
+    r.addEventListener("mouseenter", () => show(i));
+    r.addEventListener("touchstart", (e) => { show(i); e.stopPropagation(); }, { passive: true });
+  });
+  svg.addEventListener("mouseleave", hide);
+  hold.addEventListener("touchend", () => setTimeout(hide, 1600), { passive: true });
+}
+
+/* ===================================================================
+   5. SHARED PIECES
+   =================================================================== */
+function playerHead(p, compactFire) {
+  return `<div class="phead">
+      <div class="avatar">${initials(p.name)}</div>
+      <div class="phead-main">
+        <div class="phead-name">${esc(p.name)}</div>
+        <div class="tiny muted">${starHtml(p.stars)} &nbsp;${p.sets.length} sets · ${SESSIONS.length} sessions</div>
+      </div>
+      <div style="text-align:right">
+        <div class="rating-now">${p.rating}</div>
+        <div class="tiny muted">rating</div>
+      </div>
+      ${fireHtml(p.streak, compactFire) || ""}
+    </div>`;
+}
+
+function badgesFor(h, p) {
+  const out = [];
+  if (h.won === h.sets.length && h.sets.length >= 3) out.push("\u{1F9F9} Clean sweep");
+  if (h.sets.some((s) => s.delta >= 22)) out.push("\u{1F4A5} Demolition");
+  if (h.starsAfter > h.starsBefore) out.push(`⬆️ Promoted to ${h.starsAfter}★`);
+  if (h.starsAfter < h.starsBefore) out.push(`⬇️ Dropped to ${h.starsAfter}★`);
+  if (h.pendingAfter > 0) out.push("⏳ Demotion pending");
+  return out.length ? `<div class="badges">${out.map((b) => `<span class="badge">${b}</span>`).join("")}</div>` : "";
+}
+
+function sessionTable(p) {
+  return `<div class="scroll-x"><table class="sessions">
+    <thead><tr><th>Session</th><th>Sets</th><th style="text-align:right">Rating</th><th style="text-align:right">Band</th></tr></thead>
+    <tbody>${p.history.map((h) => `<tr>
+        <td><div style="font-weight:600">${h.label}</div><div class="tiny muted">${h.won}–${h.lost}</div></td>
+        <td><div class="pills">${h.sets.map((s) => `<span class="pill ${s.won ? "w" : "l"}">${s.won ? "W" : "L"}</span>`).join("")}</div></td>
+        <td style="text-align:right"><div style="font-family:var(--mono);font-weight:600">${h.ratingEnd}</div>
+            <div class="delta tiny ${h.delta >= 0 ? "up" : "dn"}">${signed(h.delta)}</div></td>
+        <td style="text-align:right">${starHtml(h.starsAfter)}${h.pendingAfter ? '<div class="tiny muted">pending</div>' : ""}</td>
+      </tr>`).join("")}</tbody></table></div>`;
+}
+
+function dataTable(p) {
+  return `<details class="card" style="margin-top:10px"><summary class="tiny muted" style="cursor:pointer">Table view — every set</summary>
+    <div class="scroll-x"><table class="dtable" style="margin-top:10px">
+      <thead><tr><th>#</th><th>Session</th><th>Rating</th><th>Δ</th><th>Result</th><th>Zone</th></tr></thead>
+      <tbody>${p.sets.map((s, i) => `<tr><td>${i + 1}</td><td>${SESSIONS[s.session]}</td><td>${s.rating}</td>
+          <td>${signed(s.delta)}</td><td>${s.won ? "W" : "L"}</td><td>${bandOf(s.rating)}★</td></tr>`).join("")}</tbody>
+    </table></div></details>`;
+}
+
+/* ===================================================================
+   6. VARIANTS
+   =================================================================== */
+const VARIANTS = {
+  A: {
+    name: "Chart hero",
+    render(app, st) {
+      const p = st.player;
+      app.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:6px 0 12px">
+          <h1>${esc(p.name)}</h1>
+          <div class="eyebrow">profile</div>
+        </div>
+        <div class="card">
+          ${playerHead(p, false)}
+          ${clashFor(p)}
+          <div id="ch"></div>
+          ${zoneKey()}
+        </div>
+        <div class="card"><h2>Session history</h2>${sessionTable(p)}</div>
+        ${findingsHtml()}
+        ${dataTable(p)}
+        ${pickerHtml(st)}`;
+      mountChart(app.querySelector("#ch"), p, { h: 280 });
+    },
+  },
+
+  B: {
+    name: "Card stack",
+    render(app, st) {
+      const p = st.player;
+      app.innerHTML = `
+        <div style="margin:6px 0 12px"><h1>${esc(p.name)}</h1>
+          <div class="tiny muted">${starHtml(p.stars)} &nbsp; ${p.rating} &nbsp; ${fireHtml(p.streak, true)}</div></div>
+        <div class="card" style="padding:10px 12px 12px">
+          <div class="eyebrow" style="margin-bottom:4px">rating, one point per set</div>
+          <div id="ch"></div>
+        </div>
+        ${clashFor(p)}
+        <div style="margin-top:12px">
+          ${[...p.history].reverse().map((h) => `<div class="scard">
+              <div class="scard-top">
+                <div><div style="font-weight:640">${h.label}</div>
+                  <div class="tiny muted">${h.won} won · ${h.lost} lost</div></div>
+                <div style="text-align:right">
+                  <div style="font-family:var(--mono);font-weight:600">${h.ratingEnd}</div>
+                  <div class="delta tiny ${h.delta >= 0 ? "up" : "dn"}">${signed(h.delta)}</div></div>
+              </div>
+              <div class="pills" style="margin-top:9px">
+                ${h.sets.map((s, i) => `<span class="pill ${s.won ? "w" : "l"}">${i + 1} ${s.won ? "W" : "L"} ${signed(s.delta)}</span>`).join("")}
+              </div>
+              ${badgesFor(h, p)}
+            </div>`).join("")}
+        </div>
+        ${dataTable(p)}
+        ${pickerHtml(st)}`;
+      mountChart(app.querySelector("#ch"), p, { h: 170, dots: false });
+    },
+  },
+
+  C: {
+    name: "Ladder + detail",
+    render(app, st) {
+      const p = st.player;
+      app.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:6px 0 12px">
+          <h1>The pool</h1><div class="eyebrow">dashboard</div>
+        </div>
+        <div class="split">
+          <div class="card" style="padding:12px">
+            <div class="scroll-x"><table class="ladder">
+              <thead><tr><th></th><th>Player</th><th>Band</th><th style="text-align:right">Rating</th></tr></thead>
+              <tbody>${PLAYERS.map((q, i) => `<tr class="row ${q.name === p.name ? "sel" : ""}" data-n="${esc(q.name)}">
+                  <td class="rank">${i + 1}</td>
+                  <td class="nm">${esc(q.name)} ${fireHtml(q.streak, true)}</td>
+                  <td>${starHtml(q.stars)}</td>
+                  <td class="rt">${q.rating}</td>
+                </tr>`).join("")}</tbody>
+            </table></div>
+            <div class="tiny muted" style="margin-top:10px">Tap a row.</div>
+          </div>
+          <div>
+            <div class="card">
+              ${playerHead(p, true)}
+              ${clashFor(p)}
+              <div id="ch"></div>
+              ${zoneKey()}
+            </div>
+            <div class="card"><h2>Session history</h2>${sessionTable(p)}</div>
+          </div>
+        </div>`;
+      mountChart(app.querySelector("#ch"), p, { h: 250 });
+      app.querySelectorAll(".ladder tr.row").forEach((tr) => {
+        tr.addEventListener("click", () => {
+          st.player = PLAYERS.find((q) => q.name === tr.dataset.n);
+          draw();
+        });
+      });
+    },
+  },
+};
+
+/**
+ * The findings. The third one is not about the chart at all — it is a property
+ * of the production rule that only became visible once the number was plotted.
+ */
+function findingsHtml() {
+  return `<div class="card" style="margin-top:10px;border-color:var(--warn-line)">
+    <div class="eyebrow" style="margin-bottom:8px">what this prototype shows</div>
+    <ol style="margin:0;padding-left:20px;font-size:13.5px;line-height:1.55">
+      <li><b>Hysteresis is visible as a lie.</b> Marek sits at 1590, plainly inside the 4★ zone,
+          badged 3★ for three sessions running — promotion needs 1600, not 1575.</li>
+      <li><b>The demotion lag is visible as a different lie.</b> Vadim is badged 4★ while his
+          curve has been in the 3★ zone since session 2.</li>
+      <li><b>There is a permanent dead zone, and that is a rule bug, not a display one.</b>
+          Demotion only <i>qualifies</i> below ${STAR_THRESHOLDS[2]} − ${HYSTERESIS} = ${STAR_THRESHOLDS[2] - HYSTERESIS},
+          and <code>demotionPending</code> resets on any session that does not qualify. So a
+          player oscillating between ${STAR_THRESHOLDS[2] - HYSTERESIS} and ${STAR_THRESHOLDS[2]}
+          never reaches two consecutive qualifying sessions and <b>keeps a band they have left
+          for good</b>. Vadim is doing exactly this: 1544 → 1560 → 1548, pending 1 → 0 → 1,
+          badge never drops.</li>
+    </ol>
+    <div class="tiny muted" style="margin-top:9px">Finding 3 is independent of whether the chart ships.</div>
+  </div>`;
+}
+
+function pickerHtml(st) {
+  return `<div class="card" style="margin-top:10px">
+    <div class="eyebrow" style="margin-bottom:8px">show another player</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">
+      ${PLAYERS.map((q) => {
+        const flag = q.zone !== q.stars ? " ⚠" : "";
+        return `<button class="pill" data-n="${esc(q.name)}" style="cursor:pointer;padding:6px 10px;font-family:var(--sans);font-size:12px${q.name === st.player.name ? ";background:var(--surface-3);font-weight:700" : ""}">${esc(q.name)}${flag}</button>`;
+      }).join("")}
+    </div>
+    <div class="tiny muted" style="margin-top:8px">⚠ marks a player whose zone and badge disagree.</div>
+  </div>`;
+}
+
+/* ===================================================================
+   7. SHELL
+   =================================================================== */
+const KEYS = Object.keys(VARIANTS);
+const params = new URLSearchParams(location.search);
+const st = {
+  v: KEYS.includes((params.get("variant") || "").toUpperCase()) ? params.get("variant").toUpperCase() : "A",
+  player: PLAYERS.find((p) => p.name === "Marek") || PLAYERS[0],
+};
+document.documentElement.setAttribute("data-zones", params.get("zones") === "cf" ? "cf" : "ordinal");
+
+const app = document.getElementById("app");
+const bar = document.getElementById("bar");
+
+function go(v) {
+  st.v = v;
+  const q = new URLSearchParams(location.search);
+  q.set("variant", v);
+  history.replaceState(null, "", `?${q}`);
+  draw();
+}
+function toggleZones() {
+  const cf = document.documentElement.getAttribute("data-zones") !== "cf";
+  document.documentElement.setAttribute("data-zones", cf ? "cf" : "ordinal");
+  const q = new URLSearchParams(location.search);
+  cf ? q.set("zones", "cf") : q.delete("zones");
+  history.replaceState(null, "", `?${q}`);
+  draw();
+}
+
+function draw() {
+  VARIANTS[st.v].render(app, st);
+  app.querySelectorAll("[data-n]").forEach((b) => {
+    if (b.tagName !== "BUTTON") return;
+    b.addEventListener("click", () => { st.player = PLAYERS.find((q) => q.name === b.dataset.n); draw(); });
+  });
+  const cf = document.documentElement.getAttribute("data-zones") === "cf";
+  const i = KEYS.indexOf(st.v);
+  bar.innerHTML = `
+    <button id="prev" aria-label="Previous variant">←</button>
+    <button class="vname">${st.v} · ${VARIANTS[st.v].name}</button>
+    <button id="next" aria-label="Next variant">→</button>
+    <div class="sep"></div>
+    <button id="zn" class="${cf ? "act" : ""}">${cf ? "Codeforces hues" : "Ordinal hues"}</button>`;
+  bar.querySelector("#prev").onclick = () => go(KEYS[(i - 1 + KEYS.length) % KEYS.length]);
+  bar.querySelector("#next").onclick = () => go(KEYS[(i + 1) % KEYS.length]);
+  bar.querySelector("#zn").onclick = toggleZones;
+}
+
+addEventListener("keydown", (e) => {
+  const t = e.target;
+  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+  const i = KEYS.indexOf(st.v);
+  if (e.key === "ArrowLeft") go(KEYS[(i - 1 + KEYS.length) % KEYS.length]);
+  if (e.key === "ArrowRight") go(KEYS[(i + 1) % KEYS.length]);
+});
+
+let rt;
+addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(draw, 120); });
+
+draw();
+</script>
