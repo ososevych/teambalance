@@ -1,0 +1,214 @@
+/*
+ * The public dashboard. Its own stylesheet, because it is a separate surface
+ * from the organizer's app and shares no markup with it.
+ *
+ * Zone colours are an ordinal ramp — one hue, light to dark as the band rises
+ * — not the Codeforces rainbow, which the palette validator failed on the
+ * chroma floor (#808080 reads gray because it is gray) and on 3:1 contrast
+ * (#03A89E at 2.88:1). See #31.
+ */
+
+:root {
+  --ink: #16191d;
+  --ink-2: #566070;
+  --ink-3: #868fa0;
+  --surface: #fcfcfb;
+  --surface-2: #f4f5f7;
+  --surface-3: #eaedf2;
+  --line: #dbdfe6;
+  --accent: #1f6feb;
+  --accent-ink: #ffffff;
+  --curve: #11324f;
+  --win: #15704a;
+  --loss: #a93d43;
+  --live: #b4532a;
+  --live-bg: #fff3ea;
+
+  --zone-1: #f1f3f6;
+  --zone-2: #e3ebf4;
+  --zone-3: #cfdff0;
+  --zone-4: #b4d0ea;
+  --zone-5: #96c0e2;
+
+  --radius: 14px;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ink: #e9ecf0;
+    --ink-2: #a4adbb;
+    --ink-3: #717a89;
+    --surface: #10131a;
+    --surface-2: #171b23;
+    --surface-3: #1f242e;
+    --line: #2a313c;
+    --accent: #4f90f8;
+    --accent-ink: #0a0d12;
+    --curve: #d2e5f8;
+    --win: #4fc08a;
+    --loss: #e58086;
+    --live: #f0a06a;
+    --live-bg: #2b1c0f;
+
+    --zone-1: #191d24;
+    --zone-2: #1a2430;
+    --zone-3: #1b2c3e;
+    --zone-4: #1c354c;
+    --zone-5: #1d3e5b;
+  }
+}
+
+:root[data-theme="dark"] {
+  --ink: #e9ecf0;
+  --ink-2: #a4adbb;
+  --ink-3: #717a89;
+  --surface: #10131a;
+  --surface-2: #171b23;
+  --surface-3: #1f242e;
+  --line: #2a313c;
+  --accent: #4f90f8;
+  --accent-ink: #0a0d12;
+  --curve: #d2e5f8;
+  --win: #4fc08a;
+  --loss: #e58086;
+  --live: #f0a06a;
+  --live-bg: #2b1c0f;
+
+  --zone-1: #191d24;
+  --zone-2: #1a2430;
+  --zone-3: #1b2c3e;
+  --zone-4: #1c354c;
+  --zone-5: #1d3e5b;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font: 15px/1.5 var(--sans);
+  -webkit-text-size-adjust: 100%;
+}
+
+#dashboard { max-width: 760px; margin: 0 auto; padding: 16px 14px 48px; }
+
+.rank, .rating, .big-number, .pill, .delta, .history .nm, .ladder .rating { font-variant-numeric: tabular-nums; }
+.scroll-x { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+h1 { font-size: 24px; line-height: 1.2; margin: 0; font-weight: 650; letter-spacing: -0.015em; text-wrap: balance; }
+h2 { font-size: 13px; margin: 26px 0 10px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.07em; color: var(--ink-3); }
+.eyebrow { font-size: 11px; text-transform: uppercase; letter-spacing: 0.09em; color: var(--ink-3); font-weight: 600; }
+.sub { color: var(--ink-2); font-size: 12.5px; }
+.empty, .notice { color: var(--ink-2); font-size: 14px; }
+.foot { color: var(--ink-3); font-size: 12px; margin-top: 18px; }
+
+.masthead { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 14px; }
+
+.cta {
+  appearance: none; border: 0; cursor: pointer;
+  background: var(--accent); color: var(--accent-ink);
+  font: 600 15px/1 var(--sans); padding: 12px 18px; border-radius: 999px;
+}
+
+/* ---------------- live banner ---------------- */
+.live {
+  display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
+  background: var(--live-bg); color: var(--live);
+  border: 1px solid color-mix(in srgb, var(--live) 30%, transparent);
+  border-radius: 11px; padding: 10px 12px; margin-bottom: 14px;
+  font-size: 13px;
+}
+.live strong { font-weight: 650; }
+.pulse {
+  width: 8px; height: 8px; border-radius: 50%; background: var(--live);
+  animation: pulse 1.8s ease-in-out infinite; flex: none; align-self: center;
+}
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+
+/* ---------------- ladder ---------------- */
+table.ladder, table.history { width: 100%; border-collapse: collapse; }
+.ladder th, .history th {
+  text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.07em;
+  color: var(--ink-3); font-weight: 600; padding: 0 10px 8px 0; border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.ladder td, .history td { padding: 11px 10px 11px 0; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.ladder tbody tr:last-child td, .history tbody tr:last-child td { border-bottom: 0; }
+.ladder th.rank, .ladder td.rank { width: 1%; color: var(--ink-3); font-size: 12px; padding-right: 10px; }
+.ladder th.rating, .ladder td.rating, .history th.rating, .history td.rating { text-align: right; }
+.ladder td.rating { font: 600 15px/1 var(--mono); }
+.ladder tr.row { cursor: pointer; }
+.ladder tr.row:hover td { background: var(--surface-2); }
+
+.who { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.who-text { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; min-width: 0; }
+.nm { font-weight: 600; }
+.avatar {
+  width: 32px; height: 32px; border-radius: 50%; flex: none;
+  background: var(--surface-3); border: 1px solid var(--line); color: var(--ink-2);
+  display: grid; place-items: center; font-size: 11.5px; font-weight: 650;
+}
+.avatar.big { width: 52px; height: 52px; font-size: 16px; }
+.stars { letter-spacing: 1.5px; font-size: 13px; white-space: nowrap; }
+.fire { font-size: 12px; font-weight: 650; color: var(--ink-2); white-space: nowrap; }
+
+/* ---------------- profile ---------------- */
+.back {
+  appearance: none; background: transparent; border: 0; cursor: pointer;
+  color: var(--ink-2); font: 600 13px/1 var(--sans); padding: 6px 0; margin-bottom: 10px;
+}
+.back:hover { color: var(--ink); }
+.phead { display: flex; align-items: center; gap: 13px; flex-wrap: wrap; margin-bottom: 4px; }
+.phead-main { flex: 1 1 150px; min-width: 0; }
+.phead-rating { text-align: right; }
+.big-number { font: 650 30px/1 var(--mono); letter-spacing: -0.02em; }
+
+.card {
+  background: var(--surface-2); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 12px;
+}
+.chart-card { margin-top: 14px; }
+.chart-host { position: relative; }
+svg.chart { display: block; max-width: 100%; }
+.curve { fill: none; stroke: var(--curve); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.dot { fill: var(--curve); stroke: var(--surface-2); stroke-width: 2; }
+.threshold { stroke: var(--line); stroke-width: 1; stroke-dasharray: 3 3; }
+.separator { stroke: var(--line); stroke-width: 1; }
+.crosshair { stroke: var(--accent); stroke-width: 1; }
+text.axis, text.zone-label { font: 10.5px var(--sans); fill: var(--ink-3); }
+text.end-label { font: 600 12px var(--mono); fill: var(--ink); }
+
+.tip {
+  position: absolute; pointer-events: none; z-index: 4; white-space: nowrap;
+  background: var(--ink); color: var(--surface);
+  border-radius: 9px; padding: 7px 9px; font-size: 12px; line-height: 1.35;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 22%);
+}
+.tip-rating { display: block; font: 600 14px/1.2 var(--mono); }
+.tip-delta { opacity: 0.75; font-size: 11px; }
+
+.badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.badge {
+  font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 999px;
+  background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2);
+}
+
+.pills { display: flex; gap: 4px; flex-wrap: wrap; }
+.pill {
+  font: 650 11px/1 var(--mono); padding: 5px 7px; border-radius: 5px;
+  border: 1px solid var(--line); color: var(--ink-2); background: var(--surface);
+}
+.pill.w { color: var(--win); border-color: color-mix(in srgb, var(--win) 35%, var(--line)); }
+.pill.l { color: var(--loss); border-color: color-mix(in srgb, var(--loss) 35%, var(--line)); }
+.delta { font: 600 12px/1.3 var(--mono); }
+.delta.up { color: var(--win); }
+.delta.down { color: var(--loss); }
+.history td.band { text-align: right; white-space: nowrap; }

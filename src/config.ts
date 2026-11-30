@@ -29,5 +29,16 @@ export const DATA_REPO = {
   branch: "main",
 } as const;
 
-export const TOKEN_STORAGE_KEY = "teambalance.token";
-export const AVATAR_CACHE_KEY = "teambalance.avatars";
+/*
+ * The browser-storage keys deliberately do NOT live here any more. They are in
+ * `storage/github.ts`, their only consumer.
+ *
+ * The reason is bundling, not tidiness. This module is imported by the public
+ * dashboard's read path, so whatever it exports lands in the chunk both entry
+ * points share — and the dashboard is supposed to ship no token handling at
+ * all (#33). While the keys were exported here, `dashboard.html` preloaded a
+ * chunk containing the string `teambalance.token`. Harmless in itself (a key
+ * name is not a credential, and same-origin script could read that storage
+ * regardless), but it made a stated boundary untrue, and a boundary nobody can
+ * verify stops being one.
+ */
