@@ -234,11 +234,16 @@ function badgesHtml(row: Row): string {
   }
   const icon: Record<string, string> = {
     "clean-sweep": "🧹",
-    "giant-killer": "🗡️",
     "held-the-line": "🛡️",
     demolition: "💥",
     "longest-streak": "🔥",
+    "outgrew-seed": "📈",
+    "well-travelled": "🧭",
+    "day-one": "🪨",
+    regular: "📅",
   };
+  // Badges whose label already carries their number must not also get a ×n.
+  const labelCarriesCount = new Set(["longest-streak", "well-travelled", "regular"]);
   // Collapse repeats into one badge with a count rather than a wall of copies.
   const seen = new Map<string, { label: string; count: number }>();
   for (const badge of row.achievements.badges) {
@@ -250,7 +255,7 @@ function badgesHtml(row: Row): string {
     .map(
       ([kind, badge]) =>
         `<span class="badge">${icon[kind] ?? "🏅"} ${esc(badge.label)}${
-          badge.count > 1 && kind !== "longest-streak" ? ` ×${String(badge.count)}` : ""
+          badge.count > 1 && !labelCarriesCount.has(kind) ? ` ×${String(badge.count)}` : ""
         }</span>`,
     )
     .join("")}</div>`;
