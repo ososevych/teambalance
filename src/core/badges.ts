@@ -40,27 +40,27 @@ export const STREAK_TIERS = [5, 10, 15] as const;
 /** A set won by this margin or more. Sets run to 25 win-by-two, so a 15-point
  *  margin cannot be reached by a close finish. Deliberately left at 15 even
  *  though no set has yet produced one: a rare trophy, not a regular award. */
-const DEMOLITION_MARGIN = 15;
+export const DEMOLITION_MARGIN = 15;
 
 /** Fewest sets in a session that can count as sweeping it. */
-const SWEEP_MIN_SETS = 3;
+export const SWEEP_MIN_SETS = 3;
 
 /** Rating above the hand-assigned seed that counts as having outgrown it. One
  *  full band wide, so it means "the organizer placed you a whole band too low".
  *  Compared against the *current* seed, so a reseeding re-settles this like
  *  everything else (ADR 0002). */
-const OUTGREW_SEED_MARGIN = 150;
+export const OUTGREW_SEED_MARGIN = 150;
 
 /** Distinct team-mates that count as having played with the pool. Fixed rather
  *  than a share of the pool, because "played with 15 different people" is a
  *  thing a person can hold in their head. Worth revisiting if the pool grows
  *  much beyond twenty. */
-const WELL_TRAVELLED_MATES = 15;
+export const WELL_TRAVELLED_MATES = 15;
 
 /** Consecutive sessions attended that count as being a regular. These are
  *  consecutive sessions **in the record**, not consecutive Sundays — a week
  *  nobody booked does not break anyone's run. */
-const REGULAR_SESSIONS = 4;
+export const REGULAR_SESSIONS = 4;
 
 export type BadgeKind =
   | "clean-sweep"

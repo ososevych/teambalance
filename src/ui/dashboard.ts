@@ -1,4 +1,15 @@
-import { deriveAchievements, streakTier, type PlayerAchievements } from "../core/badges.js";
+import {
+  DEMOLITION_MARGIN,
+  deriveAchievements,
+  OUTGREW_SEED_MARGIN,
+  REGULAR_SESSIONS,
+  STREAK_TIERS,
+  streakTier,
+  SWEEP_MIN_SETS,
+  WELL_TRAVELLED_MATES,
+  type BadgeKind,
+  type PlayerAchievements,
+} from "../core/badges.js";
 import { onCourt } from "../core/rating.js";
 import { replayAll } from "../core/replay.js";
 import { starString } from "../core/stars.js";
@@ -228,37 +239,64 @@ function historyHtml(row: Row): string {
     </table></div>`;
 }
 
-function badgesHtml(row: Row): string {
-  if (row.achievements.badges.length === 0) {
-    return `<p class="empty">No badges yet. They are worked out from the set log, so they appear on their own.</p>`;
-  }
-  const icon: Record<string, string> = {
-    "clean-sweep": "🧹",
-    "held-the-line": "🛡️",
-    demolition: "💥",
-    "longest-streak": "🔥",
-    "outgrew-seed": "📈",
-    "well-travelled": "🧭",
-    "day-one": "🪨",
-    regular: "📅",
-  };
-  // Badges whose label already carries their number must not also get a ×n.
-  const labelCarriesCount = new Set(["longest-streak", "well-travelled", "regular"]);
-  // Collapse repeats into one badge with a count rather than a wall of copies.
-  const seen = new Map<string, { label: string; count: number }>();
+const BADGE_ICON: Record<BadgeKind, string> = {
+  "clean-sweep": "🧹",
+  "held-the-line": "🛡️",
+  demolition: "💥",
+  "longest-streak": "🔥",
+  "outgrew-seed": "📈",
+  "well-travelled": "🧭",
+  "day-one": "🪨",
+  regular: "📅",
+};
+
+/**
+ * How each badge is earned, in the player's words.
+ *
+ * **Built from the rule's own constants**, not retyped numbers, so the
+ * explanation on the page cannot drift from the code that awards the badge —
+ * which is the usual way help text starts lying.
+ */
+const BADGE_HOW: Record<BadgeKind, string> = {
+  "clean-sweep": `Win every set of a session, where the session ran at least ${String(SWEEP_MIN_SETS)} sets. It follows you rather than your team: if the teams are rebalanced halfway through, you have to keep winning on the new side too.`,
+  "held-the-line": `Win a set while your side was a player short. Playing a man down is harder, and the rating already gives you credit for it — this is the badge for actually pulling it off.`,
+  demolition: `Win a set by ${String(DEMOLITION_MARGIN)} points or more, so 25–10 or wider. Rare on purpose: the balancer works hard to stop sets finishing like that, and none has yet.`,
+  "longest-streak": `Win ${String(STREAK_TIERS[0])} sets in a row. Only a loss breaks a run — missing a Sunday does not, so you can pick it up where you left off. ${String(STREAK_TIERS[1])} and ${String(STREAK_TIERS[2])} in a row add more flames.`,
+  "outgrew-seed": `Climb ${String(OUTGREW_SEED_MARGIN)} points above the starting level you were given — a whole band. It means you were placed too low at the start, and the results have said so.`,
+  "well-travelled": `Share a side with ${String(WELL_TRAVELLED_MATES)} different team-mates. The reshuffling is what makes these ratings work at all, so this one rewards having played with everybody.`,
+  "day-one": `Play in the very first recorded session. Nobody can earn this one any more.`,
+  regular: `Turn up for ${String(REGULAR_SESSIONS)} sessions in a row. Counted in sessions that were actually played, so a week nobody booked will not break your run.`,
+};
+
+/** Collapse repeats into one chip with a count rather than a wall of copies. */
+const collapseBadges = (row: Row): Array<[BadgeKind, { label: string; count: number }]> => {
+  const seen = new Map<BadgeKind, { label: string; count: number }>();
   for (const badge of row.achievements.badges) {
     const existing = seen.get(badge.kind);
     if (existing) existing.count += badge.count;
     else seen.set(badge.kind, { label: badge.label, count: badge.count });
   }
-  return `<div class="badges">${[...seen]
-    .map(
-      ([kind, badge]) =>
-        `<span class="badge">${icon[kind] ?? "🏅"} ${esc(badge.label)}${
-          badge.count > 1 && !labelCarriesCount.has(kind) ? ` ×${String(badge.count)}` : ""
-        }</span>`,
-    )
-    .join("")}</div>`;
+  return [...seen];
+};
+
+/** Badges whose label already carries their number must not also get a ×n. */
+const LABEL_CARRIES_COUNT = new Set<BadgeKind>(["longest-streak", "well-travelled", "regular"]);
+
+export const badgeChipHtml = (kind: BadgeKind, label: string, count: number): string =>
+  `<button class="badge" type="button" data-badge="${kind}" aria-expanded="false">${
+    BADGE_ICON[kind]
+  } ${esc(label)}${count > 1 && !LABEL_CARRIES_COUNT.has(kind) ? ` ×${String(count)}` : ""}</button>`;
+
+function badgesHtml(row: Row): string {
+  if (row.achievements.badges.length === 0) {
+    return `<p class="empty">No badges yet. They are worked out from the set log, so they turn up on their own —
+      <button class="inline-link" type="button" data-view="about">see what there is to get</button>.</p>`;
+  }
+  return `<div class="badges">${collapseBadges(row)
+    .map(([kind, badge]) => badgeChipHtml(kind, badge.label, badge.count))
+    .join("")}</div>
+    <p class="badge-how" data-badge-how hidden></p>
+    <p class="foot">Tap a badge to see how it is earned.</p>`;
 }
 
 export function profileHtml(row: Row): string {
@@ -470,11 +508,91 @@ export function aboutViewHtml(model: DashboardModel): string {
       <li><strong>Nothing happens on a week you miss.</strong> Your number only moves in sets you
         actually played.</li>
     </ul>
+    <h2>The badges</h2>
+    <p>All of them are worked out from the record of sets, so nobody hands them out and nobody
+      can be given one. A badge invented next year will apply to sets you played last year.</p>
+    ${badgeLegendHtml()}
+
     <p class="foot">Every number on this site is recomputed from the list of recorded sets each
       time the page loads — nothing is stored. So a mistyped score, once fixed, corrects the
       history as if it had never been wrong.</p>`;
 
   return `<div class="pool prose">${shell("about", model, body)}</div>`;
+}
+
+/**
+ * Make badges explain themselves: hover on a mouse, tap on a phone.
+ *
+ * One shared slot beneath the row rather than a popover per chip. A popover
+ * would overflow a narrow screen and need collision handling; a slot cannot,
+ * and it reads the same on both. Hover previews without committing, tapping
+ * pins so the text survives your finger leaving the screen, and tapping the
+ * pinned badge again closes it.
+ */
+export function mountBadgeHelp(scope: HTMLElement): void {
+  const slot = scope.querySelector("[data-badge-how]");
+  if (!(slot instanceof HTMLElement)) return;
+  const chips = [...scope.querySelectorAll<HTMLElement>(".badge[data-badge]")];
+  let pinned: string | null = null;
+
+  const paint = (kind: string | null): void => {
+    if (kind === null) {
+      slot.hidden = true;
+      slot.textContent = "";
+    } else {
+      slot.hidden = false;
+      slot.textContent = BADGE_HOW[kind as BadgeKind] ?? "";
+    }
+    for (const chip of chips) {
+      const on = chip.dataset.badge === kind;
+      chip.classList.toggle("on", on);
+      chip.setAttribute("aria-expanded", String(chip.dataset.badge === pinned));
+    }
+  };
+
+  for (const chip of chips) {
+    const kind = chip.dataset.badge ?? null;
+    chip.addEventListener("mouseenter", () => paint(kind));
+    chip.addEventListener("focus", () => paint(kind));
+    chip.addEventListener("mouseleave", () => paint(pinned));
+    chip.addEventListener("blur", () => paint(pinned));
+    chip.addEventListener("click", () => {
+      pinned = pinned === kind ? null : kind;
+      paint(pinned);
+    });
+  }
+}
+
+/** Every badge and how it is earned — so an empty profile still knows what
+ *  there is to chase. Lives on the explainer page. */
+function badgeLegendHtml(): string {
+  const order: BadgeKind[] = [
+    "clean-sweep",
+    "longest-streak",
+    "held-the-line",
+    "demolition",
+    "outgrew-seed",
+    "well-travelled",
+    "regular",
+    "day-one",
+  ];
+  const name: Record<BadgeKind, string> = {
+    "clean-sweep": "Clean sweep",
+    "longest-streak": "Longest streak",
+    "held-the-line": "Held the line",
+    demolition: "Demolition",
+    "outgrew-seed": "Outgrew your seeding",
+    "well-travelled": "Well travelled",
+    regular: "Regular",
+    "day-one": "Day one",
+  };
+  return `<dl class="legend">${order
+    .map(
+      (kind) =>
+        `<dt><span class="badge static">${BADGE_ICON[kind]} ${esc(name[kind])}</span></dt>
+         <dd>${esc(BADGE_HOW[kind])}</dd>`,
+    )
+    .join("")}</dl>`;
 }
 
 /** Wire the chart's crosshair and tooltip. Pointer and touch both. */

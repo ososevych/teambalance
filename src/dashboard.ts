@@ -3,6 +3,7 @@ import {
   aboutViewHtml,
   buildModel,
   ladderViewHtml,
+  mountBadgeHelp,
   mountChart,
   profileHtml,
   sessionsViewHtml,
@@ -107,6 +108,7 @@ function render(): void {
     root!.innerHTML = profileHtml(player);
     const host = root!.querySelector("[data-chart]");
     if (host instanceof HTMLElement) mountChart(host, player);
+    mountBadgeHelp(root!);
     root!.querySelector("[data-back]")?.addEventListener("click", () => go({}));
   } else if (session) {
     root!.innerHTML = sessionViewHtml(session);

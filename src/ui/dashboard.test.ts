@@ -6,11 +6,19 @@ import {
   aboutViewHtml,
   buildModel,
   ladderViewHtml,
+  mountBadgeHelp,
   mountChart,
   profileHtml,
   sessionsViewHtml,
   sessionViewHtml,
 } from "./dashboard.js";
+import {
+  DEMOLITION_MARGIN,
+  OUTGREW_SEED_MARGIN,
+  REGULAR_SESSIONS,
+  STREAK_TIERS,
+  WELL_TRAVELLED_MATES,
+} from "../core/badges.js";
 // `?raw` is declared by vite/client, so the bundle's own sources can be
 // inspected without pulling in Node types.
 import entrySrc from "../dashboard.ts?raw";
@@ -176,6 +184,108 @@ describe("the profile", () => {
     const host = document.createElement("div");
     mountChart(host, fresh.rows[0]!);
     expect(host.textContent).toContain("starts at the first set played");
+  });
+});
+
+describe("badge help", () => {
+  // Several wins in a row so the profile actually carries badges to click.
+  const m = model(db([set(25, 10), set(25, 12), set(25, 14)]));
+  const row = m.rows.find((r) => r.id === "a1")!;
+
+  const mounted = (): HTMLElement => {
+    document.body.innerHTML = profileHtml(row);
+    mountBadgeHelp(document.body);
+    return document.body;
+  };
+
+  it("renders every badge as a real button, so touch and keyboard both work", () => {
+    const scope = mounted();
+    const chips = [...scope.querySelectorAll(".badge[data-badge]")];
+    expect(chips.length).toBeGreaterThan(0);
+    for (const chip of chips) {
+      expect(chip.tagName).toBe("BUTTON");
+      expect(chip.getAttribute("aria-expanded")).toBe("false");
+    }
+  });
+
+  it("starts with nothing explained", () => {
+    const slot = mounted().querySelector("[data-badge-how]") as HTMLElement;
+    expect(slot.hidden).toBe(true);
+    expect(slot.textContent).toBe("");
+  });
+
+  it("explains on hover, for a mouse", () => {
+    const scope = mounted();
+    const chip = scope.querySelector('.badge[data-badge="clean-sweep"]') as HTMLElement;
+    chip.dispatchEvent(new MouseEvent("mouseenter"));
+    const slot = scope.querySelector("[data-badge-how]") as HTMLElement;
+    expect(slot.hidden).toBe(false);
+    expect(slot.textContent).toContain("Win every set of a session");
+  });
+
+  it("forgets again when the mouse leaves, if nothing was pinned", () => {
+    const scope = mounted();
+    const chip = scope.querySelector('.badge[data-badge="clean-sweep"]') as HTMLElement;
+    chip.dispatchEvent(new MouseEvent("mouseenter"));
+    chip.dispatchEvent(new MouseEvent("mouseleave"));
+    expect((scope.querySelector("[data-badge-how]") as HTMLElement).hidden).toBe(true);
+  });
+
+  it("pins on tap, so the text survives a finger leaving the screen", () => {
+    const scope = mounted();
+    const chip = scope.querySelector('.badge[data-badge="clean-sweep"]') as HTMLElement;
+    chip.click();
+    chip.dispatchEvent(new MouseEvent("mouseleave"));
+    const slot = scope.querySelector("[data-badge-how]") as HTMLElement;
+    expect(slot.hidden).toBe(false);
+    expect(chip.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("closes when the pinned badge is tapped again", () => {
+    const scope = mounted();
+    const chip = scope.querySelector('.badge[data-badge="clean-sweep"]') as HTMLElement;
+    chip.click();
+    chip.click();
+    expect((scope.querySelector("[data-badge-how]") as HTMLElement).hidden).toBe(true);
+    expect(chip.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("also opens on keyboard focus", () => {
+    const scope = mounted();
+    const chip = scope.querySelector('.badge[data-badge="clean-sweep"]') as HTMLElement;
+    chip.dispatchEvent(new FocusEvent("focus"));
+    expect((scope.querySelector("[data-badge-how]") as HTMLElement).hidden).toBe(false);
+  });
+
+  it("points an unbadged player at the full list rather than leaving them guessing", () => {
+    const fresh = model(db([]));
+    document.body.innerHTML = profileHtml(fresh.rows[0]!);
+    expect(document.querySelector('[data-view="about"]')).not.toBeNull();
+  });
+});
+
+describe("the badge legend", () => {
+  const m = model(db([set(25, 10)]));
+
+  it("lists every badge kind, including ones nobody has", () => {
+    document.body.innerHTML = aboutViewHtml(m);
+    expect(document.querySelectorAll(".legend dt")).toHaveLength(8);
+    const text = document.body.textContent ?? "";
+    for (const name of ["Clean sweep", "Held the line", "Demolition", "Longest streak",
+      "Outgrew your seeding", "Well travelled", "Regular", "Day one"]) {
+      expect(text).toContain(name);
+    }
+  });
+
+  it("takes its numbers from the rule's own constants, so the copy cannot drift", () => {
+    // The usual way help text starts lying is a retyped threshold.
+    document.body.innerHTML = aboutViewHtml(m);
+    const text = (document.body.textContent ?? "").replace(/\s+/g, " ");
+    expect(text).toContain(`${String(DEMOLITION_MARGIN)} points or more`);
+    expect(text).toContain(`${String(OUTGREW_SEED_MARGIN)} points above`);
+    expect(text).toContain(`${String(WELL_TRAVELLED_MATES)} different team-mates`);
+    expect(text).toContain(`${String(REGULAR_SESSIONS)} sessions in a row`);
+    expect(text).toContain(`Win ${String(STREAK_TIERS[0])} sets in a row`);
   });
 });
 
