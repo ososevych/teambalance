@@ -1,5 +1,5 @@
-import { effectiveStrength, mean, missingPlayers, onCourt } from "./rating.js";
-import type { Db, PlayerId, RatingPoint, Session, SetRecord, Standings } from "./types.js";
+import { missingPlayers, onCourt } from "./rating.js";
+import type { Db, PlayerId, RatingPoint, Session } from "./types.js";
 import { replayAll } from "./replay.js";
 
 /**
@@ -12,9 +12,65 @@ import { replayAll } from "./replay.js";
  *
  * The accepted cost of that rule: an achievement that never touched the log
  * ("brought the ball every week") cannot be represented here at all.
+ *
+ * ## Why there is no upset badge
+ *
+ * "Giant killer" — won as the weaker side — was removed, and the reason is
+ * worth keeping because it rules out a whole family of ideas.
+ *
+ * The balancer exists to make the sides even, and it is good at it. Across the
+ * first real session the winning side's pre-set win probability was 0.54,
+ * 0.61, 0.49, 0.57, 0.50 — every set a coin flip, strength gaps of 0 to 81
+ * points. So "the weaker side won" was not recording an upset, it was
+ * recording which way a 50/50 landed, and it fired on a fifth of all sets.
+ *
+ * Raising the bar does not fix it: there has never been a set whose winner was
+ * even a 45% underdog, and there rarely will be. **Any underdog badge in this
+ * app is either a coin flip or never awarded**, because the balancer's whole
+ * job is to prevent the conditions it would need. Badges here reward
+ * consistency, trajectory and variety instead.
+ *
+ * Removing it also deleted the only rule that needed the ratings *as they
+ * stood before each set*, and with it a prefix replay per set. Everything below
+ * comes from one pass over the log plus the curves `replayAll` already emits.
  */
 
 export const STREAK_TIERS = [5, 10, 15] as const;
+
+/** A set won by this margin or more. Sets run to 25 win-by-two, so a 15-point
+ *  margin cannot be reached by a close finish. Deliberately left at 15 even
+ *  though no set has yet produced one: a rare trophy, not a regular award. */
+const DEMOLITION_MARGIN = 15;
+
+/** Fewest sets in a session that can count as sweeping it. */
+const SWEEP_MIN_SETS = 3;
+
+/** Rating above the hand-assigned seed that counts as having outgrown it. One
+ *  full band wide, so it means "the organizer placed you a whole band too low".
+ *  Compared against the *current* seed, so a reseeding re-settles this like
+ *  everything else (ADR 0002). */
+const OUTGREW_SEED_MARGIN = 150;
+
+/** Distinct team-mates that count as having played with the pool. Fixed rather
+ *  than a share of the pool, because "played with 15 different people" is a
+ *  thing a person can hold in their head. Worth revisiting if the pool grows
+ *  much beyond twenty. */
+const WELL_TRAVELLED_MATES = 15;
+
+/** Consecutive sessions attended that count as being a regular. These are
+ *  consecutive sessions **in the record**, not consecutive Sundays — a week
+ *  nobody booked does not break anyone's run. */
+const REGULAR_SESSIONS = 4;
+
+export type BadgeKind =
+  | "clean-sweep"
+  | "held-the-line"
+  | "demolition"
+  | "longest-streak"
+  | "outgrew-seed"
+  | "well-travelled"
+  | "day-one"
+  | "regular";
 
 export interface Badge {
   kind: BadgeKind;
@@ -24,13 +80,6 @@ export interface Badge {
   /** How many times over, for the ones that repeat. */
   count: number;
 }
-
-export type BadgeKind =
-  | "clean-sweep"
-  | "giant-killer"
-  | "held-the-line"
-  | "demolition"
-  | "longest-streak";
 
 export interface PlayerAchievements {
   badges: Badge[];
@@ -45,159 +94,6 @@ export type Achievements = Map<PlayerId, PlayerAchievements>;
 /** 0 below the first tier, else 1, 2 or 3. Drives the 🔥 display. */
 export const streakTier = (streak: number): number =>
   STREAK_TIERS.filter((t) => streak >= t).length;
-
-/** A set won by this margin or more. Sets run to 25 win-by-two, so a 15-point
- *  margin cannot be reached by a close finish. */
-const DEMOLITION_MARGIN = 15;
-
-/** Fewest sets in a session that can count as sweeping it. */
-const SWEEP_MIN_SETS = 3;
-
-interface SetFacts {
-  won: Set<PlayerId>;
-  lost: Set<PlayerId>;
-  /** Players who won while their side was the weaker one by effective strength. */
-  upset: Set<PlayerId>;
-  /** Players who won while short-handed. */
-  heldTheLine: Set<PlayerId>;
-  /** Players who won by DEMOLITION_MARGIN or more. */
-  demolished: Set<PlayerId>;
-}
-
-/**
- * What one set did, judged against the ratings as they stood *before* it.
- *
- * Giant-killer needs the pre-set state, which is why this takes a standings
- * snapshot rather than reading the final one: an upset is only an upset
- * relative to what was known at the time.
- */
-function factsFor(session: Session, set: SetRecord, before: Standings): SetFacts {
-  const aOnCourt = onCourt(set.sideA.players.length, session.playersOnCourt);
-  const bOnCourt = onCourt(set.sideB.players.length, session.playersOnCourt);
-  const aMissing = missingPlayers(aOnCourt, bOnCourt);
-  const bMissing = missingPlayers(bOnCourt, aOnCourt);
-
-  const ratingOf = (id: PlayerId): number => before.get(id)?.rating ?? 1500;
-  const aStrength = effectiveStrength(mean(set.sideA.players.map(ratingOf)), aMissing);
-  const bStrength = effectiveStrength(mean(set.sideB.players.map(ratingOf)), bMissing);
-
-  const aWon = set.sideA.points > set.sideB.points;
-  const winner = aWon ? set.sideA : set.sideB;
-  const loser = aWon ? set.sideB : set.sideA;
-  const winnerStrength = aWon ? aStrength : bStrength;
-  const loserStrength = aWon ? bStrength : aStrength;
-  const winnerMissing = aWon ? aMissing : bMissing;
-  const margin = winner.points - loser.points;
-
-  return {
-    won: new Set(winner.players),
-    lost: new Set(loser.players),
-    upset: winnerStrength < loserStrength ? new Set(winner.players) : new Set(),
-    heldTheLine: winnerMissing > 0 ? new Set(winner.players) : new Set(),
-    demolished: margin >= DEMOLITION_MARGIN ? new Set(winner.players) : new Set(),
-  };
-}
-
-const LABELS: Record<BadgeKind, string> = {
-  "clean-sweep": "Clean sweep",
-  "giant-killer": "Giant killer",
-  "held-the-line": "Held the line",
-  demolition: "Demolition",
-  "longest-streak": "Longest streak",
-};
-
-/**
- * Derive every player's badges and streaks.
- *
- * Walks the log once per set, carrying a standings snapshot forward so that
- * giant-killer can be judged against the ratings of the moment. The rating
- * curve itself comes from `replayAll`, so there is exactly one implementation
- * of how a rating moves.
- */
-export function deriveAchievements(db: Db): Achievements {
-  const { histories } = replayAll(db);
-  const out: Achievements = new Map(
-    db.players.map((p) => [p.id, { badges: [], streak: 0, longestStreak: 0 }]),
-  );
-
-  const counts = new Map<PlayerId, Map<BadgeKind, number>>();
-  const bump = (id: PlayerId, kind: BadgeKind): void => {
-    const forPlayer = counts.get(id) ?? new Map<BadgeKind, number>();
-    forPlayer.set(kind, (forPlayer.get(kind) ?? 0) + 1);
-    counts.set(id, forPlayer);
-  };
-
-  // Per-set badges need the pre-set ratings, so rebuild them session by session
-  // from the prefix of the log. Cost is a few hundred sets; see ADR 0002.
-  for (let s = 0; s < db.sessions.length; s += 1) {
-    const session = db.sessions[s] as Session;
-    for (let i = 0; i < session.sets.length; i += 1) {
-      const prefix: Db = {
-        ...db,
-        sessions: [
-          ...db.sessions.slice(0, s),
-          { ...session, sets: session.sets.slice(0, i) },
-        ],
-      };
-      const before = replayAll(prefix).standings;
-      const facts = factsFor(session, session.sets[i] as SetRecord, before);
-      for (const id of facts.upset) bump(id, "giant-killer");
-      for (const id of facts.heldTheLine) bump(id, "held-the-line");
-      for (const id of facts.demolished) bump(id, "demolition");
-    }
-
-    // Clean sweep: every set of the session won, over a session long enough to
-    // mean something. Judged per player, since rosters change on a rebalance.
-    if (session.sets.length >= SWEEP_MIN_SETS) {
-      const played = new Map<PlayerId, { won: number; total: number }>();
-      for (const set of session.sets) {
-        const aWon = set.sideA.points > set.sideB.points;
-        for (const [side, win] of [
-          [set.sideA, aWon],
-          [set.sideB, !aWon],
-        ] as const) {
-          for (const id of side.players) {
-            const tally = played.get(id) ?? { won: 0, total: 0 };
-            tally.total += 1;
-            if (win) tally.won += 1;
-            played.set(id, tally);
-          }
-        }
-      }
-      for (const [id, tally] of played) {
-        if (tally.total >= SWEEP_MIN_SETS && tally.won === tally.total) {
-          const entry = out.get(id);
-          entry?.badges.push({
-            kind: "clean-sweep",
-            label: LABELS["clean-sweep"],
-            sessionId: session.id,
-            count: 1,
-          });
-        }
-      }
-    }
-  }
-
-  for (const [id, entry] of out) {
-    const curve = histories.get(id) ?? [];
-    entry.streak = currentStreak(curve);
-    entry.longestStreak = longestStreak(curve);
-
-    for (const kind of ["giant-killer", "held-the-line", "demolition"] as const) {
-      const count = counts.get(id)?.get(kind) ?? 0;
-      if (count > 0) entry.badges.push({ kind, label: LABELS[kind], count });
-    }
-    if (entry.longestStreak >= STREAK_TIERS[0]) {
-      entry.badges.push({
-        kind: "longest-streak",
-        label: `${LABELS["longest-streak"]} ${String(entry.longestStreak)}`,
-        count: entry.longestStreak,
-      });
-    }
-  }
-
-  return out;
-}
 
 /**
  * Consecutive won sets at the tail.
@@ -223,4 +119,152 @@ export function longestStreak(curve: RatingPoint[]): number {
     if (run > best) best = run;
   }
   return best;
+}
+
+/**
+ * Longest run of consecutive sessions attended.
+ *
+ * Counted over the sessions that exist in the log, in order. A Sunday nobody
+ * booked leaves no session, so it cannot break a run — which is the behaviour
+ * we want: the badge is about turning up when there is volleyball, not about
+ * the calendar.
+ */
+export function longestAttendanceRun(sessions: Session[], id: PlayerId): number {
+  let best = 0;
+  let run = 0;
+  for (const session of sessions) {
+    if (session.attendees.includes(id)) {
+      run += 1;
+      if (run > best) best = run;
+    } else {
+      run = 0;
+    }
+  }
+  return best;
+}
+
+/** Derive every player's badges and streaks. One pass over the log. */
+export function deriveAchievements(db: Db): Achievements {
+  const { standings, histories } = replayAll(db);
+  const out: Achievements = new Map(
+    db.players.map((p) => [p.id, { badges: [], streak: 0, longestStreak: 0 }]),
+  );
+
+  const counts = new Map<PlayerId, Map<BadgeKind, number>>();
+  const bump = (id: PlayerId, kind: BadgeKind): void => {
+    const forPlayer = counts.get(id) ?? new Map<BadgeKind, number>();
+    forPlayer.set(kind, (forPlayer.get(kind) ?? 0) + 1);
+    counts.set(id, forPlayer);
+  };
+
+  /** Everyone each player has shared a side with, ever. */
+  const mates = new Map<PlayerId, Set<PlayerId>>();
+  /** Players credited with a set in the earliest session in the record. */
+  const dayOne = new Set<PlayerId>();
+
+  db.sessions.forEach((session, sessionIndex) => {
+    // Clean sweep is judged per player, not per side: a rebalance moves people
+    // mid-session, so someone can switch teams and still win everything.
+    const tally = new Map<PlayerId, { won: number; total: number }>();
+
+    for (const set of session.sets) {
+      const aWon = set.sideA.points > set.sideB.points;
+      const aCourt = onCourt(set.sideA.players.length, session.playersOnCourt);
+      const bCourt = onCourt(set.sideB.players.length, session.playersOnCourt);
+      const margin = Math.abs(set.sideA.points - set.sideB.points);
+
+      for (const [side, won, missing] of [
+        [set.sideA, aWon, missingPlayers(aCourt, bCourt)],
+        [set.sideB, !aWon, missingPlayers(bCourt, aCourt)],
+      ] as const) {
+        for (const id of side.players) {
+          const seen = tally.get(id) ?? { won: 0, total: 0 };
+          seen.total += 1;
+          if (won) seen.won += 1;
+          tally.set(id, seen);
+
+          const theirMates = mates.get(id) ?? new Set<PlayerId>();
+          for (const other of side.players) if (other !== id) theirMates.add(other);
+          mates.set(id, theirMates);
+
+          if (sessionIndex === 0) dayOne.add(id);
+          if (won && missing > 0) bump(id, "held-the-line");
+          if (won && margin >= DEMOLITION_MARGIN) bump(id, "demolition");
+        }
+      }
+    }
+
+    if (session.sets.length >= SWEEP_MIN_SETS) {
+      for (const [id, seen] of tally) {
+        if (seen.total >= SWEEP_MIN_SETS && seen.won === seen.total) {
+          out.get(id)?.badges.push({
+            kind: "clean-sweep",
+            label: "Clean sweep",
+            sessionId: session.id,
+            count: 1,
+          });
+        }
+      }
+    }
+  });
+
+  for (const player of db.players) {
+    const entry = out.get(player.id);
+    if (!entry) continue;
+    const curve = histories.get(player.id) ?? [];
+
+    entry.streak = currentStreak(curve);
+    entry.longestStreak = longestStreak(curve);
+
+    for (const kind of ["held-the-line", "demolition"] as const) {
+      const count = counts.get(player.id)?.get(kind) ?? 0;
+      if (count > 0) {
+        entry.badges.push({
+          kind,
+          label: kind === "held-the-line" ? "Held the line" : "Demolition",
+          count,
+        });
+      }
+    }
+
+    if (entry.longestStreak >= STREAK_TIERS[0]) {
+      entry.badges.push({
+        kind: "longest-streak",
+        label: `Longest streak ${String(entry.longestStreak)}`,
+        count: entry.longestStreak,
+      });
+    }
+
+    // Trajectory and identity badges. All need the player to have played.
+    if (curve.length > 0) {
+      const rating = standings.get(player.id)?.rating ?? player.seedRating;
+      if (rating - player.seedRating >= OUTGREW_SEED_MARGIN) {
+        entry.badges.push({ kind: "outgrew-seed", label: "Outgrew your seeding", count: 1 });
+      }
+
+      const mateCount = mates.get(player.id)?.size ?? 0;
+      if (mateCount >= WELL_TRAVELLED_MATES) {
+        entry.badges.push({
+          kind: "well-travelled",
+          label: `Well travelled ${String(mateCount)}`,
+          count: mateCount,
+        });
+      }
+
+      if (dayOne.has(player.id)) {
+        entry.badges.push({ kind: "day-one", label: "Day one", count: 1 });
+      }
+    }
+
+    const run = longestAttendanceRun(db.sessions, player.id);
+    if (run >= REGULAR_SESSIONS) {
+      entry.badges.push({
+        kind: "regular",
+        label: `Regular ${String(run)} in a row`,
+        count: run,
+      });
+    }
+  }
+
+  return out;
 }

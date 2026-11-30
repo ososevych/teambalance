@@ -1,12 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { currentStreak, deriveAchievements, longestStreak, streakTier } from "./badges.js";
+import {
+  currentStreak,
+  deriveAchievements,
+  longestAttendanceRun,
+  longestStreak,
+  streakTier,
+} from "./badges.js";
 import { replayHistories } from "./replay.js";
 import type { Db, PlayerId, SetRecord } from "./types.js";
 
 const SIX_A = ["a1", "a2", "a3", "a4", "a5", "a6"];
 const SIX_B = ["b1", "b2", "b3", "b4", "b5", "b6"];
 
-/** Seeds let a side be made deliberately weaker, which giant-killer needs. */
+/** Seeds let a side be made deliberately weaker or stronger, which the
+ *  outgrew-your-seeding cases need. */
 const pool = (seeds: Record<PlayerId, number> = {}): Db["players"] =>
   [...SIX_A, ...SIX_B].map((id) => ({
     id,
@@ -65,19 +72,181 @@ describe("clean sweep", () => {
   });
 });
 
-describe("giant killer", () => {
-  it("is earned by the weaker side winning, judged on the ratings of the moment", () => {
-    const weakA = Object.fromEntries(SIX_A.map((id) => [id, 1300]));
-    const strongB = Object.fromEntries(SIX_B.map((id) => [id, 1700]));
-    const d = db([set(25, 20)], { ...weakA, ...strongB });
-    expect(kindsFor(d, "a1")).toContain("giant-killer");
-    expect(kindsFor(d, "b1")).not.toContain("giant-killer");
+describe("no upset badge, deliberately", () => {
+  it("awards nothing for the weaker side winning, however lopsided", () => {
+    // "Giant killer" was removed on measurement, not taste. The balancer makes
+    // the sides even — the first real session ran at win probabilities of 0.54,
+    // 0.61, 0.49, 0.57, 0.50 — so "the weaker side won" recorded which way a
+    // coin flip landed, and fired on a fifth of all sets. Raising the bar does
+    // not help: no set has ever had a winner who was even a 45% underdog.
+    const weakA = Object.fromEntries(SIX_A.map((id) => [id, 1200]));
+    const strongB = Object.fromEntries(SIX_B.map((id) => [id, 1800]));
+    const kinds = kindsFor(db([set(25, 20)], { ...weakA, ...strongB }), "a1");
+    expect(kinds).not.toContain("giant-killer");
+    // A 600-point underdog win earns nothing for the upset itself — the only
+    // badge here is for having been there on the first evening.
+    expect(kinds).toEqual(["day-one"]);
+  });
+});
+
+describe("outgrew your seeding", () => {
+  it("is earned once the rating is a full band above the hand-assigned seed", () => {
+    // Seeded low, then wins repeatedly against a much stronger side.
+    const lowA = Object.fromEntries(SIX_A.map((id) => [id, 1200]));
+    const highB = Object.fromEntries(SIX_B.map((id) => [id, 1800]));
+    const wins = Array.from({ length: 8 }, () => set(25, 10));
+    expect(kindsFor(db(wins, { ...lowA, ...highB }), "a1")).toContain("outgrew-seed");
   });
 
-  it("is not earned by the stronger side winning", () => {
-    const strongA = Object.fromEntries(SIX_A.map((id) => [id, 1700]));
-    const weakB = Object.fromEntries(SIX_B.map((id) => [id, 1300]));
-    expect(kindsFor(db([set(25, 20)], { ...strongA, ...weakB }), "a1")).not.toContain("giant-killer");
+  it("is not earned by a player sitting near where they were placed", () => {
+    expect(kindsFor(db([set(25, 20), set(20, 25)]), "a1")).not.toContain("outgrew-seed");
+  });
+
+  it("re-settles when the seed is changed, because the seed is an input", () => {
+    // ADR 0002: raising someone's starting level takes this badge away, and
+    // that is correct rather than a bug — the claim is "placed a band too low",
+    // so correcting the placement retires the claim.
+    const highB = Object.fromEntries(SIX_B.map((id) => [id, 1800]));
+    const wins = Array.from({ length: 4 }, () => set(25, 10));
+    const seededAt = (rating: number) => Object.fromEntries(SIX_A.map((id) => [id, rating]));
+
+    // Same four sets, same opponents. Seeded at 1200 the gain is +200; seeded
+    // at 1700 the same results only earn +132, because the wins are no longer
+    // surprising.
+    expect(kindsFor(db(wins, { ...seededAt(1200), ...highB }), "a1")).toContain("outgrew-seed");
+    expect(kindsFor(db(wins, { ...seededAt(1700), ...highB }), "a1")).not.toContain("outgrew-seed");
+  });
+});
+
+describe("well travelled", () => {
+  /** `a1` shares a side with exactly `count` distinct people, and loses every
+   *  set so no other badge fires and muddies the assertion. */
+  const manyMates = (count: number): Db => {
+    const mates = Array.from({ length: count }, (_, i) => `m${String(i)}`);
+    const foes = Array.from({ length: 6 }, (_, i) => `f${String(i)}`);
+    const chunks: string[][] = [];
+    for (let i = 0; i < mates.length; i += 5) chunks.push(mates.slice(i, i + 5));
+
+    return {
+      schemaVersion: 1,
+      players: ["a1", ...mates, ...foes].map((id) => ({
+        id,
+        name: id,
+        active: true,
+        seedRating: 1500,
+      })),
+      sessions: [
+        {
+          id: "s",
+          label: "s",
+          playersOnCourt: 6,
+          attendees: ["a1", ...mates, ...foes],
+          lineups: [],
+          sets: chunks.map((chunk) => ({
+            lineupSeq: 1,
+            sideA: { players: ["a1", ...chunk], points: 20 },
+            sideB: { players: foes, points: 25 },
+          })),
+          closedAt: "s",
+        },
+      ],
+    };
+  };
+
+  it("is earned after sharing a side with fifteen different people", () => {
+    expect(kindsFor(manyMates(15), "a1")).toContain("well-travelled");
+  });
+
+  it("is not earned at fourteen", () => {
+    expect(kindsFor(manyMates(14), "a1")).not.toContain("well-travelled");
+  });
+
+  it("counts team-mates only, never opponents", () => {
+    // The badge exists because playing *with* varied people is what breaks the
+    // collinearity the rating depends on. Facing them does not.
+    const achievements = deriveAchievements(db([set(25, 20)]));
+    expect(achievements.get("a1")?.badges.map((b) => b.kind)).not.toContain("well-travelled");
+  });
+});
+
+describe("day one", () => {
+  it("goes to everyone who played the earliest session in the record", () => {
+    expect(kindsFor(db([set(25, 20)]), "a1")).toContain("day-one");
+  });
+
+  it("does not go to someone who only appears later", () => {
+    const d = db([set(25, 20)]);
+    const later: Db = {
+      ...d,
+      players: [...d.players, { id: "late", name: "Late", active: true, seedRating: 1500 }],
+      sessions: [
+        d.sessions[0]!,
+        {
+          ...d.sessions[0]!,
+          id: "2026-12-06",
+          label: "Sun 6 Dec",
+          attendees: [...SIX_A, ...SIX_B, "late"],
+          sets: [
+            {
+              lineupSeq: 1,
+              sideA: { players: [...SIX_A.slice(0, 5), "late"], points: 25 },
+              sideB: { players: SIX_B, points: 20 },
+            },
+          ],
+        },
+      ],
+    };
+    expect(kindsFor(later, "late")).not.toContain("day-one");
+    expect(kindsFor(later, "a1")).toContain("day-one");
+  });
+
+  it("does not go to someone who attended the first session but never played", () => {
+    const d = db([set(25, 20)]);
+    d.players.push({ id: "bench", name: "Bench", active: true, seedRating: 1500 });
+    d.sessions[0]!.attendees.push("bench");
+    expect(kindsFor(d, "bench")).not.toContain("day-one");
+  });
+});
+
+describe("regular", () => {
+  const attending = (pattern: boolean[]): Db => ({
+    schemaVersion: 1,
+    players: [...SIX_A, ...SIX_B].map((id) => ({ id, name: id, active: true, seedRating: 1500 })),
+    sessions: pattern.map((present, index) => ({
+      id: `s${String(index)}`,
+      label: `s${String(index)}`,
+      playersOnCourt: 6,
+      attendees: present ? [...SIX_A, ...SIX_B] : SIX_B,
+      lineups: [],
+      sets: [set(25, 20, present ? SIX_A : SIX_B.slice(0, 6), SIX_B)],
+      closedAt: `s${String(index)}`,
+    })),
+  });
+
+  it("is earned after four sessions in a row", () => {
+    expect(kindsFor(attending([true, true, true, true]), "a1")).toContain("regular");
+  });
+
+  it("is not earned at three", () => {
+    expect(kindsFor(attending([true, true, true]), "a1")).not.toContain("regular");
+  });
+
+  it("is broken by a missed session, and counts the longest run", () => {
+    expect(kindsFor(attending([true, true, false, true, true]), "a1")).not.toContain("regular");
+    const badges = deriveAchievements(attending([true, true, false, true, true, true, true])).get("a1");
+    expect(badges?.badges.find((b) => b.kind === "regular")?.count).toBe(4);
+  });
+
+  it("counts attendance, so it is earned without playing a set", () => {
+    // It is the one badge about turning up rather than playing well.
+    const d = attending([true, true, true, true]);
+    for (const session of d.sessions) session.sets = [];
+    expect(kindsFor(d, "a1")).toContain("regular");
+  });
+
+  it("counts sessions in the record, not Sundays on the calendar", () => {
+    // A week nobody booked leaves no session, so it cannot break a run.
+    expect(longestAttendanceRun(attending([true, true, true, true]).sessions, "a1")).toBe(4);
   });
 });
 
