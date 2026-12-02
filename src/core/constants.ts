@@ -58,6 +58,13 @@ export const TOLERANCE = 15;
  *  and the weight per session by recency (most recent first). */
 export const REPEAT_WEIGHTS = [3, 2, 1] as const;
 
+/** Balancer: weight per lineup already played in the session in progress.
+ *  Heavier than the most recent past session (3), because the people a player
+ *  has just stood next to are the ones a rebalance should split up first.
+ *  Counted per lineup, so a pair kept together through two lineups is
+ *  penalised twice. Only consulted on rebalance, inside the tolerance band. */
+export const SESSION_REPEAT_WEIGHT = 4;
+
 /** Rebalance: players who must change side versus the current lineup. Two is
  *  one pair swapped — the smallest change that is a real change. */
 export const MIN_HAMMING = 2;

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { balanceCost, enumerateSplits, generateSplits, movedPlayers, rankGap, recentTeammates } from "./balance.js";
+import {
+  balanceCost,
+  enumerateSplits,
+  generateSplits,
+  movedPlayers,
+  rankGap,
+  recentTeammates,
+  sessionTeammates,
+} from "./balance.js";
 import { bandOf } from "./stars.js";
 import type { PlayerId, Session, Standings } from "./types.js";
 
@@ -252,3 +260,61 @@ describe("pins", () => {
     expect(relaxedPins[0]!.kind).toBe("apart");
   });
 });
+
+describe("rebalance within a session", () => {
+  const set = (lineupSeq: number, sideA: PlayerId[], sideB: PlayerId[]) => ({
+    lineupSeq,
+    sideA: { players: sideA, points: 25 },
+    sideB: { players: sideB, points: 20 },
+  });
+
+  it("counts a pair once per lineup, not once per set", () => {
+    const tonight = {
+      sets: [set(1, ["a", "b"], ["c", "d"]), set(1, ["a", "b"], ["c", "d"]), set(2, ["a", "b"], ["c", "d"])],
+    };
+    // Two lineups played together, at the session weight each.
+    expect(sessionTeammates(tonight).get("a|b")).toBe(8);
+    expect(sessionTeammates(tonight).get("a|c")).toBeUndefined();
+  });
+
+  it("ignores a lineup that was never played", () => {
+    expect(sessionTeammates({ sets: [] }).size).toBe(0);
+  });
+
+  it("splits up tonight's teammates when balance allows", () => {
+    // Flat pool: every split is equally fair, so variety decides alone.
+    const ids = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    const flat = standingsOf(Object.fromEntries(ids.map((id) => [id, 1500])));
+    const lineup1 = { sideA: ["a", "b", "c", "d"], sideB: ["e", "f", "g", "h"] };
+    const tonight = { sets: [set(1, lineup1.sideA, lineup1.sideB), set(1, lineup1.sideA, lineup1.sideB)] };
+
+    const best = generateSplits({
+      attendees: ids,
+      standings: flat,
+      playersOnCourt: 6,
+      currentLineup: { sideA: lineup1.sideA },
+      currentSession: tonight,
+    }).shortlist[0]!;
+
+    // Without the session term, swapping one pair (6 old pairs kept) would do.
+    // With it, the best split keeps the fewest pairs from lineup 1: two per side.
+    const kept = (side: PlayerId[]) =>
+      [lineup1.sideA, lineup1.sideB].reduce((n, old) => {
+        const k = side.filter((id) => old.includes(id)).length;
+        return n + (k * (k - 1)) / 2;
+      }, 0);
+    expect(kept(best.sideA) + kept(best.sideB)).toBe(4);
+    expect(movedPlayers({ sideA: lineup1.sideA }, best, ids)).toHaveLength(4);
+  });
+
+  it("still never trades balance beyond the tolerance band for variety", () => {
+    const args = { attendees: ELEVEN_IDS, standings: standingsOf(ELEVEN), playersOnCourt: 6 };
+    const current = generateSplits(args).shortlist[0]!;
+    const tonight = { sets: [set(1, current.sideA, current.sideB), set(1, current.sideA, current.sideB)] };
+    const withSession = generateSplits({ ...args, currentLineup: { sideA: current.sideA }, currentSession: tonight });
+    const without = generateSplits({ ...args, currentLineup: { sideA: current.sideA } });
+    const bestCost = Math.min(...without.shortlist.map((c) => c.balanceCost));
+    for (const c of withSession.shortlist) expect(c.balanceCost).toBeLessThanOrEqual(bestCost + 15);
+  });
+});
+
