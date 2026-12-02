@@ -2,6 +2,7 @@ import {
   MIN_HAMMING,
   RANK_WEIGHT,
   REPEAT_WEIGHTS,
+  SESSION_REPEAT_WEIGHT,
   TOLERANCE,
 } from "./constants.js";
 import { effectiveStrength, mean, missingPlayers, onCourt } from "./rating.js";
@@ -32,6 +33,9 @@ export interface GenerateArgs {
   pins?: Pin[];
   /** Set when rebalancing: the split to differ from. */
   currentLineup?: Pick<Lineup, "sideA"> | undefined;
+  /** Set when rebalancing: the session in progress, whose played lineups the
+   *  variety tiebreak should move away from — not only the last lineup. */
+  currentSession?: Pick<Session, "sets"> | undefined;
 }
 
 export interface GenerateResult {
@@ -111,6 +115,41 @@ export function recentTeammates(pastSessions: Session[]): Map<string, number> {
   });
   return weights;
 }
+
+/**
+ * Weighted map of pairs who have been teammates earlier in the session in
+ * progress.
+ *
+ * Unlike `recentTeammates`, a pair counts once per LINEUP rather than once per
+ * session: within one session, being kept together through two lineups is
+ * exactly the repetition a rebalance is meant to break. Rosters come from the
+ * set records, so a lineup that was never played does not count.
+ */
+export function sessionTeammates(session: Pick<Session, "sets">): Map<string, number> {
+  const pairsByLineup = new Map<number, Set<string>>();
+  for (const set of session.sets) {
+    const seen = pairsByLineup.get(set.lineupSeq) ?? new Set<string>();
+    for (const side of [set.sideA.players, set.sideB.players]) {
+      for (let i = 0; i < side.length; i += 1) {
+        for (let j = i + 1; j < side.length; j += 1) {
+          seen.add(pairKey(side[i] as PlayerId, side[j] as PlayerId));
+        }
+      }
+    }
+    pairsByLineup.set(set.lineupSeq, seen);
+  }
+  const weights = new Map<string, number>();
+  for (const seen of pairsByLineup.values()) {
+    for (const key of seen) weights.set(key, (weights.get(key) ?? 0) + SESSION_REPEAT_WEIGHT);
+  }
+  return weights;
+}
+
+const mergeWeights = (a: Map<string, number>, b: Map<string, number>): Map<string, number> => {
+  const out = new Map(a);
+  for (const [key, w] of b) out.set(key, (out.get(key) ?? 0) + w);
+  return out;
+};
 
 const repeatPenaltyOf = (side: PlayerId[], weights: Map<string, number>): number => {
   let total = 0;
@@ -219,7 +258,10 @@ export function generateSplits(args: GenerateArgs): GenerateResult {
     .sort((p, q) => p.balanceCost - q.balanceCost);
 
   const best = (scored[0] as { balanceCost: number }).balanceCost;
-  const weights = recentTeammates(args.pastSessions ?? []);
+  const weights = mergeWeights(
+    recentTeammates(args.pastSessions ?? []),
+    args.currentSession ? sessionTeammates(args.currentSession) : new Map(),
+  );
 
   const shortlist: Candidate[] = scored
     .filter((s) => s.balanceCost <= best + TOLERANCE)
