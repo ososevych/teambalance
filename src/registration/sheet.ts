@@ -111,6 +111,29 @@ export interface Matched {
   unknown: string[];
 }
 
+/**
+ * The most players a session takes: two sides of seven, the seventh rotating
+ * through. Also the largest pool the balancer is tested to enumerate.
+ */
+export const MAX_ATTENDEES = 14;
+
+export interface Expected {
+  /** Who should be ticked: booked places first, then reserves moving up. */
+  playing: string[];
+  /** Reserves left over once the session is full. */
+  waiting: string[];
+}
+
+/**
+ * Apply the group's rule: the first fourteen on the Registration play. Booked
+ * places come first in place order; if fewer than fourteen are booked, the
+ * reserves move up in their own order until the session is full.
+ */
+export function expectedPlayers({ booked, reserves }: Registration, max = MAX_ATTENDEES): Expected {
+  const queue = [...booked, ...reserves];
+  return { playing: queue.slice(0, max), waiting: queue.slice(max) };
+}
+
 /** Map sheet names onto pool players, forgiving spacing and case only. */
 export function matchNames(names: string[], players: Player[]): Matched {
   const byName = new Map(players.map((p) => [normalise(p.name), p.id]));

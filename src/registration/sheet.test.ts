@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gvizUrl, matchNames, nextRegistration, parseGviz, sheetIdOf, type Row } from "./sheet.js";
+import { expectedPlayers, gvizUrl, matchNames, nextRegistration, parseGviz, sheetIdOf, type Row } from "./sheet.js";
 import type { Player } from "../core/types.js";
 
 const ID = "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg";
@@ -88,3 +88,25 @@ describe("matching names to the pool", () => {
     expect(matchNames(["Alex Y.", "Alex Y."], POOL).ids).toEqual(["alex"]);
   });
 });
+
+describe("the first fourteen play", () => {
+  const names = (n: number, prefix: string) => Array.from({ length: n }, (_, i) => `${prefix}${String(i + 1)}`);
+
+  it("moves reserves up when fewer than fourteen are booked", () => {
+    const { playing, waiting } = expectedPlayers({ booked: names(13, "b"), reserves: ["r1", "r2"] });
+    expect(playing).toHaveLength(14);
+    expect(playing[13]).toBe("r1");
+    expect(waiting).toEqual(["r2"]);
+  });
+
+  it("caps at fourteen in sign-up order, places before reserves", () => {
+    const { playing, waiting } = expectedPlayers({ booked: names(15, "b"), reserves: ["r1"] });
+    expect(playing).toEqual(names(14, "b"));
+    expect(waiting).toEqual(["b15", "r1"]);
+  });
+
+  it("ticks everyone when the session is not full", () => {
+    expect(expectedPlayers({ booked: names(10, "b"), reserves: [] })).toEqual({ playing: names(10, "b"), waiting: [] });
+  });
+});
+

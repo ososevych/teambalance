@@ -4,7 +4,7 @@ import { effectiveStrength, expectedScore, mean, missingPlayers, onCourt } from 
 import { starString } from "../core/stars.js";
 import type { Db, Player, PlayerId, Session, Standings } from "../core/types.js";
 import { replay } from "../core/replay.js";
-import { fetchRegistration, getSheetLink, matchNames, setSheetLink } from "../registration/sheet.js";
+import { expectedPlayers, fetchRegistration, getSheetLink, matchNames, setSheetLink } from "../registration/sheet.js";
 import type { Avatars, SaveOutcome } from "../storage/github.js";
 import { runConflictCheck, runWriteCheck, type CheckResult } from "../storage/selfcheck.js";
 import type { Store } from "../storage/store.js";
@@ -300,9 +300,9 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
   };
 
   /**
-   * Pre-tick attendance from the Registration (the booking sheet). Booked
-   * places are ticked, reserves are named but left for the organizer, and
-   * nobody is ever added to the pool from here — unknown names are reported.
+   * Pre-tick attendance from the Registration (the booking sheet): the first
+   * fourteen play — booked places, then reserves moving up. Nobody is ever
+   * added to the pool from here; unknown names are reported.
    */
   const registrationImport = (db: Db): HTMLElement => {
     const box = el<HTMLElement>(`<div class="import"></div>`);
@@ -321,16 +321,17 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
           ui.error = null;
           render();
           try {
-            const { booked, reserves } = await fetchRegistration(ui.sheetLink);
+            const registration = await fetchRegistration(ui.sheetLink);
             setSheetLink(ui.sheetLink);
-            const known = matchNames(booked, db.players);
-            const reserveNames = matchNames(reserves, db.players);
+            const { playing, waiting } = expectedPlayers(registration);
+            const known = matchNames(playing, db.players);
+            const movedUp = playing.filter((name) => registration.reserves.includes(name));
             ui.picking = new Set(known.ids);
-            const unknown = [...known.unknown, ...reserveNames.unknown];
             ui.importNote = [
               `Ticked ${String(known.ids.length)} who signed up.`,
-              reserves.length > 0 ? `Reserves, not ticked: ${reserves.join(", ")}.` : "",
-              unknown.length > 0 ? `Not in the pool: ${unknown.join(", ")}.` : "",
+              movedUp.length > 0 ? `Moved up from reserve: ${movedUp.join(", ")}.` : "",
+              waiting.length > 0 ? `Still on reserve: ${waiting.join(", ")}.` : "",
+              known.unknown.length > 0 ? `Not in the pool: ${known.unknown.join(", ")}.` : "",
             ]
               .filter((part) => part !== "")
               .join(" ");

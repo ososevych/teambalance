@@ -492,7 +492,7 @@ describe("the registration import", () => {
         ");",
     }) as Response;
 
-  it("ticks who signed up, leaves reserves to the organizer, and names strangers", async () => {
+  it("ticks who signed up, moves reserves up to fill the session, and names strangers", async () => {
     const store = await openStore(dbWithPool());
     const root = mount(store);
     await click(root, "Start a session");
@@ -508,9 +508,10 @@ describe("the registration import", () => {
     await click(root, "Tick who signed up");
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(root.textContent).toContain("5 here");
-    expect(root.textContent).toContain("Ticked 5 who signed up.");
-    expect(root.textContent).toContain("Reserves, not ticked: Vika.");
+    // Six places plus one reserve is under fourteen, so Vika moves up.
+    expect(root.textContent).toContain("6 here");
+    expect(root.textContent).toContain("Ticked 6 who signed up.");
+    expect(root.textContent).toContain("Moved up from reserve: Vika.");
     expect(root.textContent).toContain("Not in the pool: Stranger.");
   });
 
