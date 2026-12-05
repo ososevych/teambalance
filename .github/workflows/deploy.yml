@@ -1,6 +1,10 @@
 name: Deploy
 
+# Pull requests into main run the checks only; a push to main (a merge) runs
+# the checks and then deploys. Pages is never touched from a PR.
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
@@ -12,8 +16,10 @@ permissions:
   pages: write
   id-token: write
 
+# One group per ref: a newer push to the same PR or to main supersedes the
+# older run, but a PR run never cancels a deploy from main (or vice versa).
 concurrency:
-  group: pages
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -31,12 +37,14 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
       - run: pnpm build
-      - uses: actions/upload-pages-artifact@v3
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
         with:
           path: dist
 
   deploy:
     needs: test
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
