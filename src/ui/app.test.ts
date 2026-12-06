@@ -10,7 +10,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mountApp } from "./app.js";
 import { Store } from "../storage/store.js";
-import type { Db } from "../core/types.js";
+import { generateSplits } from "../core/balance.js";
+import { replay } from "../core/replay.js";
+import type { Db, Lineup } from "../core/types.js";
 
 const NAMES = ["Andrii", "Dmytro", "Kateryna", "Marta", "Oleksii", "Sergii", "Taras", "Vika", "Ivan", "Bohdan", "Maksym"];
 
@@ -166,6 +168,44 @@ describe("the whole evening", () => {
 
     expect(root.textContent).toContain("moved");
     expect(store.snapshot().sessions[0]!.lineups[1]!.note).toMatch(/^swapped /);
+  });
+
+  it("rebalances away from every lineup played tonight, not just the last", async () => {
+    // Regression guard for #51. The balancer can do this, but only if the
+    // Rebalance button hands it the session in progress. Without it, the
+    // second rebalance only moves away from lineup 2 and drifts back towards
+    // the pairs of lineup 1.
+    const store = await openStore(dbWithPool());
+    const root = mount(store);
+    await click(root, "Start a session");
+    await click(root, "Make the teams");
+    await click(root, "Save set");
+    await click(root, "Rebalance");
+    await click(root, "Save set");
+
+    const db = store.snapshot();
+    const session = db.sessions[0]!;
+    const args = {
+      attendees: session.attendees,
+      standings: replay(db),
+      playersOnCourt: session.playersOnCourt,
+      pastSessions: db.sessions.filter((s) => s.closedAt !== null),
+      currentLineup: { sideA: session.lineups[1]!.sideA },
+    };
+    const varied = generateSplits({ ...args, currentSession: session }).shortlist[0]!;
+    const lastOnly = generateSplits(args).shortlist[0]!;
+
+    // Gold and Navy are only labels: the same two groups on swapped sides is
+    // the same split.
+    const split = (l: Pick<Lineup, "sideA" | "sideB">) =>
+      [[...l.sideA].sort().join(","), [...l.sideB].sort().join(",")].sort().join(" | ");
+    // The scenario must actually tell the two behaviours apart.
+    expect(split(varied)).not.toBe(split(lastOnly));
+
+    await click(root, "Rebalance");
+    const lineups = store.snapshot().sessions[0]!.lineups;
+    expect(lineups).toHaveLength(3);
+    expect(split(lineups[2]!)).toBe(split(varied));
   });
 
   it("refuses a drawn set rather than storing nonsense", async () => {

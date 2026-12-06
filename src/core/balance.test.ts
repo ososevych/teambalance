@@ -317,4 +317,3 @@ describe("rebalance within a session", () => {
     for (const c of withSession.shortlist) expect(c.balanceCost).toBeLessThanOrEqual(bestCost + 15);
   });
 });
-
