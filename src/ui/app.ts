@@ -116,13 +116,19 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
     return outcome.ok;
   };
 
-  const splitsFor = (attendees: PlayerId[], standings: Standings, current?: { sideA: PlayerId[] }) =>
+  const splitsFor = (
+    attendees: PlayerId[],
+    standings: Standings,
+    current?: { sideA: PlayerId[] },
+    session?: Session,
+  ) =>
     generateSplits({
       attendees,
       standings,
       playersOnCourt: PLAYERS_ON_COURT,
       pastSessions: store.snapshot().sessions.filter((s) => s.closedAt !== null),
       ...(current ? { currentLineup: current } : {}),
+      ...(session ? { currentSession: session } : {}),
     });
 
   // ---------------------------------------------------------------- chrome
@@ -502,7 +508,7 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
       row.append(
         button(`<button>Rebalance</button>`, () => {
           void (async () => {
-            const { shortlist } = splitsFor(session.attendees, standings, { sideA: lineup.sideA });
+            const { shortlist } = splitsFor(session.attendees, standings, { sideA: lineup.sideA }, session);
             const next = shortlist[0];
             if (!next) {
               ui.error = "No different split is possible for this group.";
