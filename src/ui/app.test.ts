@@ -510,3 +510,63 @@ describe("reading the court", () => {
     expect(stars).toBe(11);
   });
 });
+
+describe("the registration import", () => {
+  const sheetReply = (names: Array<[number | null, string]>): Response =>
+    ({
+      status: 200,
+      ok: true,
+      text: async () =>
+        "/*O_o*/\ngoogle.visualization.Query.setResponse(" +
+        JSON.stringify({
+          status: "ok",
+          table: {
+            rows: [
+              { c: [null, { v: "Player" }, { v: "Pay by" }] },
+              ...names.map(([place, name]) => ({
+                c: [place === null ? null : { v: place, f: String(place) }, { v: name }, { v: "MultiSport" }],
+              })),
+            ],
+          },
+        }) +
+        ");",
+    }) as Response;
+
+  it("ticks who signed up, moves reserves up to fill the session, and names strangers", async () => {
+    const store = await openStore(dbWithPool());
+    const root = mount(store);
+    await click(root, "Start a session");
+
+    const signedUp: Array<[number | null, string]> = [
+      [1, "Andrii"], [2, "Dmytro"], [3, "Kateryna"], [4, "Marta"], [5, "Oleksii"], [6, "Stranger"], [null, "Vika"],
+    ];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sheetReply(signedUp)));
+
+    const input = root.querySelector<HTMLInputElement>('input[aria-label="Registration sheet link"]')!;
+    input.value = "https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg/edit";
+    input.dispatchEvent(new Event("input"));
+    await click(root, "Tick who signed up");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // Six places plus one reserve is under fourteen, so Vika moves up.
+    expect(root.textContent).toContain("6 here");
+    expect(root.textContent).toContain("Ticked 6 who signed up.");
+    expect(root.textContent).toContain("Moved up from reserve: Vika.");
+    expect(root.textContent).toContain("Not in the pool: Stranger.");
+  });
+
+  it("reports a bad link without touching attendance", async () => {
+    const root = mount(await openStore(dbWithPool()));
+    await click(root, "Start a session");
+    const before = root.textContent?.match(/(\d+) here/)?.[1];
+
+    const input = root.querySelector<HTMLInputElement>('input[aria-label="Registration sheet link"]')!;
+    input.value = "not a link";
+    input.dispatchEvent(new Event("input"));
+    await click(root, "Tick who signed up");
+
+    expect(root.textContent).toContain("does not look like a Google Sheets link");
+    expect(root.textContent?.match(/(\d+) here/)?.[1]).toBe(before);
+  });
+});
+

@@ -4,6 +4,7 @@ import { effectiveStrength, expectedScore, mean, missingPlayers, onCourt } from 
 import { starString } from "../core/stars.js";
 import type { Db, Player, PlayerId, Session, Standings } from "../core/types.js";
 import { replay } from "../core/replay.js";
+import { expectedPlayers, fetchRegistration, getSheetLink, matchNames, setSheetLink } from "../registration/sheet.js";
 import type { Avatars, SaveOutcome } from "../storage/github.js";
 import { runConflictCheck, runWriteCheck, type CheckResult } from "../storage/selfcheck.js";
 import type { Store } from "../storage/store.js";
@@ -65,6 +66,10 @@ interface UiState {
   error: string | null;
   /** Set after ending a session, so the summary can be shown once. */
   endedSessionId: string | null;
+  /** The Registration link as typed; saved to this browser on a good import. */
+  sheetLink: string;
+  /** What the last Registration import did, shown on the attendance screen. */
+  importNote: string | null;
 }
 
 export interface MountOptions {
@@ -91,6 +96,8 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
     busy: null,
     error: null,
     endedSessionId: null,
+    sheetLink: getSheetLink() ?? "",
+    importNote: null,
   };
 
   const playerById = (db: Db): Map<PlayerId, Player> => new Map(db.players.map((p) => [p.id, p]));
@@ -298,6 +305,54 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
     return box;
   };
 
+  /**
+   * Pre-tick attendance from the Registration (the booking sheet): the first
+   * fourteen play — booked places, then reserves moving up. Nobody is ever
+   * added to the pool from here; unknown names are reported.
+   */
+  const registrationImport = (db: Db): HTMLElement => {
+    const box = el<HTMLElement>(`<div class="import"></div>`);
+    const input = el<HTMLInputElement>(
+      `<input type="url" inputmode="url" placeholder="Registration sheet link" aria-label="Registration sheet link" />`,
+    );
+    input.value = ui.sheetLink;
+    input.addEventListener("input", () => {
+      ui.sheetLink = input.value;
+    });
+    box.append(
+      input,
+      button(`<button>Tick who signed up</button>`, () => {
+        void (async () => {
+          ui.busy = "Reading the registration";
+          ui.error = null;
+          render();
+          try {
+            const registration = await fetchRegistration(ui.sheetLink);
+            setSheetLink(ui.sheetLink);
+            const { playing, waiting } = expectedPlayers(registration);
+            const known = matchNames(playing, db.players);
+            const movedUp = playing.filter((name) => registration.reserves.includes(name));
+            ui.picking = new Set(known.ids);
+            ui.importNote = [
+              `Ticked ${String(known.ids.length)} who signed up.`,
+              movedUp.length > 0 ? `Moved up from reserve: ${movedUp.join(", ")}.` : "",
+              waiting.length > 0 ? `Still on reserve: ${waiting.join(", ")}.` : "",
+              known.unknown.length > 0 ? `Not in the pool: ${known.unknown.join(", ")}.` : "",
+            ]
+              .filter((part) => part !== "")
+              .join(" ");
+          } catch (error) {
+            ui.error = error instanceof Error ? error.message : "Could not read the registration.";
+          }
+          ui.busy = null;
+          render();
+        })();
+      }),
+    );
+    if (ui.importNote !== null) box.append(el(`<div class="muted">${text(ui.importNote)}</div>`));
+    return box;
+  };
+
   const screenAttendance = (db: Db, standings: Standings): HTMLElement => {
     const picking = ui.picking as Set<PlayerId>;
     const { screen } = shell();
@@ -311,6 +366,7 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
     pad.append(
       el(`<div><h1>Who turned up?</h1>
           <div class="muted" style="font-size:var(--step--1)">Set this once now. Late arrivals go in from the Pool tab.</div></div>`),
+      registrationImport(db),
       searchField(),
       el(`<div class="eyebrow">${String(here)} here · ${
         here % 2 === 0 ? "even sides" : "odd, so one side plays a player down"
@@ -356,6 +412,7 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
             ui.shortlistIndex = 0;
             if (await commit("Starting the session", startSession(attendees, best), "Start session")) {
               ui.picking = null;
+              ui.importNote = null;
               ui.tab = "court";
               render();
             }
@@ -364,6 +421,7 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
       ),
       button(`<button class="cta ghost">Cancel</button>`, () => {
         ui.picking = null;
+        ui.importNote = null;
         render();
       }),
     );
