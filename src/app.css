@@ -755,6 +755,19 @@ details.tools > *:not(summary) {
   font: inherit;
 }
 
+/* Styled like the other buttons: a bare <button> keeps the browser's light
+   background while inheriting the dark theme's light text, and vanishes. */
+.import button {
+  min-height: 48px;
+  padding: 0 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--ink);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .import > .muted {
   grid-column: 1 / -1;
   font-size: var(--step--1);
