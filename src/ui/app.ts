@@ -236,6 +236,9 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
         ui.picking = new Set(db.players.filter((p) => p.active).map((p) => p.id));
         ui.query = "";
         render();
+        // With the Registration link already saved in this browser, tick who
+        // signed up straight away — no extra tap on a Sunday.
+        if (getSheetLink() !== null) void importRegistration(db);
       }),
     );
     pad.append(
@@ -308,8 +311,38 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
   /**
    * Pre-tick attendance from the Registration (the booking sheet): the first
    * fourteen play — booked places, then reserves moving up. Nobody is ever
-   * added to the pool from here; unknown names are reported.
+   * added to the pool from here; unknown names are reported. Runs by itself
+   * when a session is started and the link is saved; the button re-reads.
    */
+  const importRegistration = async (db: Db): Promise<void> => {
+    ui.busy = "Reading the registration";
+    ui.error = null;
+    render();
+    try {
+      const registration = await fetchRegistration(ui.sheetLink);
+      setSheetLink(ui.sheetLink);
+      const { playing, waiting } = expectedPlayers(registration);
+      const known = matchNames(playing, db.players);
+      const movedUp = playing.filter((name) => registration.reserves.includes(name));
+      // The session may have been cancelled while the sheet was loading.
+      if (ui.picking !== null) {
+        ui.picking = new Set(known.ids);
+        ui.importNote = [
+          `Ticked ${String(known.ids.length)} who signed up.`,
+          movedUp.length > 0 ? `Moved up from reserve: ${movedUp.join(", ")}.` : "",
+          waiting.length > 0 ? `Still on reserve: ${waiting.join(", ")}.` : "",
+          known.unknown.length > 0 ? `Not in the pool: ${known.unknown.join(", ")}.` : "",
+        ]
+          .filter((part) => part !== "")
+          .join(" ");
+      }
+    } catch (error) {
+      ui.error = error instanceof Error ? error.message : "Could not read the registration.";
+    }
+    ui.busy = null;
+    render();
+  };
+
   const registrationImport = (db: Db): HTMLElement => {
     const box = el<HTMLElement>(`<div class="import"></div>`);
     const input = el<HTMLInputElement>(
@@ -322,31 +355,7 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
     box.append(
       input,
       button(`<button>Tick who signed up</button>`, () => {
-        void (async () => {
-          ui.busy = "Reading the registration";
-          ui.error = null;
-          render();
-          try {
-            const registration = await fetchRegistration(ui.sheetLink);
-            setSheetLink(ui.sheetLink);
-            const { playing, waiting } = expectedPlayers(registration);
-            const known = matchNames(playing, db.players);
-            const movedUp = playing.filter((name) => registration.reserves.includes(name));
-            ui.picking = new Set(known.ids);
-            ui.importNote = [
-              `Ticked ${String(known.ids.length)} who signed up.`,
-              movedUp.length > 0 ? `Moved up from reserve: ${movedUp.join(", ")}.` : "",
-              waiting.length > 0 ? `Still on reserve: ${waiting.join(", ")}.` : "",
-              known.unknown.length > 0 ? `Not in the pool: ${known.unknown.join(", ")}.` : "",
-            ]
-              .filter((part) => part !== "")
-              .join(" ");
-          } catch (error) {
-            ui.error = error instanceof Error ? error.message : "Could not read the registration.";
-          }
-          ui.busy = null;
-          render();
-        })();
+        void importRegistration(db);
       }),
     );
     if (ui.importNote !== null) box.append(el(`<div class="muted">${text(ui.importNote)}</div>`));
