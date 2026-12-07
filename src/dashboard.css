@@ -215,6 +215,10 @@ text.end-label { font: 600 12px var(--mono); fill: var(--ink); }
   border-left: 3px solid var(--accent); border-radius: 8px;
   font-size: 13.5px; color: var(--ink);
 }
+/* The "to go" line under the badges: progress anyone can make, so it reads as
+   a quiet nudge rather than a scoreboard. */
+.next-up { margin: 10px 0 0; font-size: 13px; color: var(--ink-2); }
+.next-up-label { font-weight: 600; color: var(--ink); }
 .inline-link {
   appearance: none; background: none; border: 0; padding: 0; cursor: pointer;
   font: inherit; color: var(--accent); text-decoration: underline;

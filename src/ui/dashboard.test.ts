@@ -18,6 +18,8 @@ import {
   REGULAR_SESSIONS,
   STREAK_TIERS,
   WELL_TRAVELLED_MATES,
+  SET_MILESTONES,
+  SESSION_MILESTONES,
 } from "../core/badges.js";
 // `?raw` is declared by vite/client, so the bundle's own sources can be
 // inspected without pulling in Node types.
@@ -286,10 +288,10 @@ describe("the badge legend", () => {
 
   it("lists every badge kind, including ones nobody has", () => {
     document.body.innerHTML = aboutViewHtml(m);
-    expect(document.querySelectorAll(".legend dt")).toHaveLength(8);
+    expect(document.querySelectorAll(".legend dt")).toHaveLength(10);
     const text = document.body.textContent ?? "";
     for (const name of ["Clean sweep", "Held the line", "Demolition", "Longest streak",
-      "Outgrew your seeding", "Well travelled", "Regular", "Day one"]) {
+      "Outgrew your seeding", "Well travelled", "Regular", "Sets played", "Sessions", "Day one"]) {
       expect(text).toContain(name);
     }
   });
@@ -546,5 +548,24 @@ describe("the page itself", () => {
   it("loads its own entry, not the organizer app's", () => {
     expect(pageHtml).toContain("/src/dashboard.ts");
     expect(pageHtml).not.toContain("/src/main.ts");
+  });
+});
+
+describe("milestones on the profile", () => {
+  it("tells a player with no badges what is in reach just by turning up", () => {
+    // b-side lost all three sets: no win badges, but the next milestone shows.
+    const m = model(db([set(25, 10), set(25, 12), set(25, 14)]));
+    const row = m.rows.find((r) => r.id === "b1")!;
+    document.body.innerHTML = profileHtml(row);
+    const line = (document.querySelector("[data-next-up]")?.textContent ?? "").replace(/\s+/g, " ");
+    expect(line).toContain(`${String(SET_MILESTONES[0])} sets — ${String(SET_MILESTONES[0] - 3)} to go`);
+    expect(line).toContain(`${String(SESSION_MILESTONES[0])} sessions — ${String(SESSION_MILESTONES[0] - 1)} to go`);
+  });
+
+  it("explains the milestones from their own constants", () => {
+    document.body.innerHTML = aboutViewHtml(model(db([set(25, 10)])));
+    const text = (document.body.textContent ?? "").replace(/\s+/g, " ");
+    expect(text).toContain(`Play ${String(SET_MILESTONES[0])} sets, then ${String(SET_MILESTONES[1])} and ${String(SET_MILESTONES[2])}`);
+    expect(text).toContain(`Turn up for ${String(SESSION_MILESTONES[0])} sessions in total`);
   });
 });

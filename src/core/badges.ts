@@ -28,7 +28,8 @@ import { replayAll } from "./replay.js";
  * even a 45% underdog, and there rarely will be. **Any underdog badge in this
  * app is either a coin flip or never awarded**, because the balancer's whole
  * job is to prevent the conditions it would need. Badges here reward
- * consistency, trajectory and variety instead.
+ * consistency, trajectory, variety — and, through the milestones, simply
+ * turning up.
  *
  * Removing it also deleted the only rule that needed the ratings *as they
  * stood before each set*, and with it a prefix replay per set. Everything below
@@ -62,6 +63,37 @@ export const WELL_TRAVELLED_MATES = 15;
  *  nobody booked does not break anyone's run. */
 export const REGULAR_SESSIONS = 4;
 
+/**
+ * Milestones: sets played and sessions turned up for, in tiers.
+ *
+ * These are the badges a player earns **by showing up**, whatever the score.
+ * Everything else here needs a win, a climb or a lucky draw, and the balancer
+ * makes every set close to a coin flip — so a player near the bottom of the
+ * table could go months with nothing to show for turning up every Sunday. A
+ * milestone cannot be lost, cannot be won by anyone else, and has a visible
+ * next step, which is the point: the profile says how far away it is.
+ *
+ * Sets are the *credited* sets (the curve), so a seventh player rotating in
+ * counts. Sessions are *attendance*, like Regular, so a Sunday spent mostly
+ * on the bench still counts as turning up. At roughly five or six sets a
+ * session, 25 sets is about a month and a half of Sundays.
+ */
+export const SET_MILESTONES = [25, 50, 100] as const;
+export const SESSION_MILESTONES = [10, 25, 50] as const;
+
+/** Highest milestone reached, or 0 below the first. */
+export const milestoneReached = (tiers: readonly number[], value: number): number =>
+  tiers.filter((t) => value >= t).at(-1) ?? 0;
+
+/** The next milestone and how far off it is, or null once the top is reached. */
+export function nextMilestone(
+  tiers: readonly number[],
+  value: number,
+): { target: number; toGo: number } | null {
+  const target = tiers.find((t) => value < t);
+  return target === undefined ? null : { target, toGo: target - value };
+}
+
 export type BadgeKind =
   | "clean-sweep"
   | "held-the-line"
@@ -70,7 +102,9 @@ export type BadgeKind =
   | "outgrew-seed"
   | "well-travelled"
   | "day-one"
-  | "regular";
+  | "regular"
+  | "sets-played"
+  | "sessions-played";
 
 export interface Badge {
   kind: BadgeKind;
@@ -87,6 +121,10 @@ export interface PlayerAchievements {
   streak: number;
   /** Longest such run ever. */
   longestStreak: number;
+  /** Credited sets, ever. Drives the sets milestone and its "to go" line. */
+  setsPlayed: number;
+  /** Sessions attended, ever. Drives the sessions milestone. */
+  sessionsAttended: number;
 }
 
 export type Achievements = Map<PlayerId, PlayerAchievements>;
@@ -147,7 +185,10 @@ export function longestAttendanceRun(sessions: Session[], id: PlayerId): number 
 export function deriveAchievements(db: Db): Achievements {
   const { standings, histories } = replayAll(db);
   const out: Achievements = new Map(
-    db.players.map((p) => [p.id, { badges: [], streak: 0, longestStreak: 0 }]),
+    db.players.map((p) => [
+      p.id,
+      { badges: [], streak: 0, longestStreak: 0, setsPlayed: 0, sessionsAttended: 0 },
+    ]),
   );
 
   const counts = new Map<PlayerId, Map<BadgeKind, number>>();
@@ -262,6 +303,22 @@ export function deriveAchievements(db: Db): Achievements {
         kind: "regular",
         label: `Regular ${String(run)} in a row`,
         count: run,
+      });
+    }
+
+    entry.setsPlayed = curve.length;
+    entry.sessionsAttended = db.sessions.filter((s) => s.attendees.includes(player.id)).length;
+
+    const setTier = milestoneReached(SET_MILESTONES, entry.setsPlayed);
+    if (setTier > 0) {
+      entry.badges.push({ kind: "sets-played", label: `${String(setTier)} sets`, count: setTier });
+    }
+    const sessionTier = milestoneReached(SESSION_MILESTONES, entry.sessionsAttended);
+    if (sessionTier > 0) {
+      entry.badges.push({
+        kind: "sessions-played",
+        label: `${String(sessionTier)} sessions`,
+        count: sessionTier,
       });
     }
   }
