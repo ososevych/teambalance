@@ -4,6 +4,10 @@ import {
   deriveAchievements,
   longestAttendanceRun,
   longestStreak,
+  milestoneReached,
+  nextMilestone,
+  SESSION_MILESTONES,
+  SET_MILESTONES,
   streakTier,
 } from "./badges.js";
 import { replayHistories } from "./replay.js";
@@ -350,11 +354,94 @@ describe("derived, never stored", () => {
       ...d,
       players: [...d.players, { id: "z", name: "Z", active: true, seedRating: 1500 }],
     };
-    expect(deriveAchievements(bench).get("z")).toEqual({ badges: [], streak: 0, longestStreak: 0 });
+    expect(deriveAchievements(bench).get("z")).toEqual({
+      badges: [],
+      streak: 0,
+      longestStreak: 0,
+      setsPlayed: 0,
+      sessionsAttended: 0,
+    });
   });
 
   it("is deterministic", () => {
     const d = db([set(25, 10), set(20, 25), set(25, 12)]);
     expect(deriveAchievements(d).get("a1")).toEqual(deriveAchievements(d).get("a1"));
+  });
+});
+
+describe("milestones", () => {
+  /** `n` sessions of `perSession` sets each, with a1 on court for every set
+   *  and lost every one — the milestones must not care. */
+  const sessions = (n: number, perSession = 1, present = (_i: number) => true): Db => ({
+    schemaVersion: 1,
+    players: pool(),
+    sessions: Array.from({ length: n }, (_, index) => ({
+      id: `s${String(index)}`,
+      label: `s${String(index)}`,
+      playersOnCourt: 6,
+      attendees: present(index) ? [...SIX_A, ...SIX_B] : SIX_B,
+      lineups: [],
+      sets: Array.from({ length: perSession }, () =>
+        present(index) ? set(18, 25) : set(25, 18, SIX_B, SIX_B)),
+      closedAt: `s${String(index)}`,
+    })),
+  });
+  const badge = (d: Db, kind: string) =>
+    deriveAchievements(d).get("a1")?.badges.find((b) => b.kind === kind);
+
+  it("picks the highest tier reached, and none below the first", () => {
+    expect(milestoneReached(SET_MILESTONES, 24)).toBe(0);
+    expect(milestoneReached(SET_MILESTONES, 25)).toBe(25);
+    expect(milestoneReached(SET_MILESTONES, 99)).toBe(50);
+    expect(milestoneReached(SET_MILESTONES, 250)).toBe(100);
+  });
+
+  it("says how far off the next one is, and stops at the top", () => {
+    expect(nextMilestone(SET_MILESTONES, 11)).toEqual({ target: 25, toGo: 14 });
+    expect(nextMilestone(SET_MILESTONES, 25)).toEqual({ target: 50, toGo: 25 });
+    expect(nextMilestone(SET_MILESTONES, 100)).toBeNull();
+  });
+
+  it("awards the sets milestone for sets lost, because it is about turning up", () => {
+    const d = sessions(5, 5);
+    expect(badge(d, "sets-played")).toMatchObject({ label: "25 sets", count: 25 });
+    expect(deriveAchievements(d).get("a1")?.streak).toBe(0);
+  });
+
+  it("is not earned at 24 sets", () => {
+    expect(badge(sessions(4, 6), "sets-played")).toBeUndefined();
+    expect(deriveAchievements(sessions(4, 6)).get("a1")?.setsPlayed).toBe(24);
+  });
+
+  it("shows one chip at the highest tier, not one per tier", () => {
+    const kinds = (deriveAchievements(sessions(10, 6)).get("a1")?.badges ?? []).filter(
+      (b) => b.kind === "sets-played",
+    );
+    expect(kinds).toHaveLength(1);
+    expect(kinds[0]?.count).toBe(50);
+  });
+
+  it("counts total sessions, so a missed Sunday does not reset it", () => {
+    // Unlike Regular: every third session missed, ten attended in total.
+    const d = sessions(15, 1, (i) => i % 3 !== 2);
+    expect(deriveAchievements(d).get("a1")?.sessionsAttended).toBe(10);
+    expect(badge(d, "sessions-played")).toMatchObject({ label: "10 sessions", count: SESSION_MILESTONES[0] });
+    expect(badge(d, "regular")).toBeUndefined();
+  });
+
+  it("counts attendance for sessions, not sets", () => {
+    const d = sessions(10);
+    for (const session of d.sessions) session.sets = [];
+    expect(badge(d, "sessions-played")).toBeDefined();
+    expect(badge(d, "sets-played")).toBeUndefined();
+  });
+
+  it("gives the same milestones to the strongest and the weakest player", () => {
+    // a-side loses every set, b-side wins every set: identical turn-out, identical badges.
+    const d = sessions(10, 5);
+    const all = deriveAchievements(d);
+    const milestones = (id: string) =>
+      (all.get(id)?.badges ?? []).filter((b) => b.kind === "sets-played" || b.kind === "sessions-played");
+    expect(milestones("a1")).toEqual(milestones("b1"));
   });
 });

@@ -1,8 +1,11 @@
 import {
   DEMOLITION_MARGIN,
   deriveAchievements,
+  nextMilestone,
   OUTGREW_SEED_MARGIN,
   REGULAR_SESSIONS,
+  SESSION_MILESTONES,
+  SET_MILESTONES,
   STREAK_TIERS,
   streakTier,
   SWEEP_MIN_SETS,
@@ -177,7 +180,13 @@ export function buildModel(loaded: PublicDb): DashboardModel {
       seed: player.seedRating,
       standing: standings.get(player.id) ?? { rating: player.seedRating, setsPlayed: 0, stars: 3 },
       curve: histories.get(player.id) ?? [],
-      achievements: achievements.get(player.id) ?? { badges: [], streak: 0, longestStreak: 0 },
+      achievements: achievements.get(player.id) ?? {
+        badges: [],
+        streak: 0,
+        longestStreak: 0,
+        setsPlayed: 0,
+        sessionsAttended: 0,
+      },
     }))
     .sort((a, b) => b.standing.rating - a.standing.rating || a.name.localeCompare(b.name));
 
@@ -281,6 +290,8 @@ const BADGE_ICON: Record<BadgeKind, string> = {
   "well-travelled": "🧭",
   "day-one": "🪨",
   regular: "📅",
+  "sets-played": "🏐",
+  "sessions-played": "🎟️",
 };
 
 /**
@@ -299,6 +310,8 @@ const BADGE_HOW: Record<BadgeKind, string> = {
   "well-travelled": `Share a side with ${String(WELL_TRAVELLED_MATES)} different team-mates. The reshuffling is what makes these ratings work at all, so this one rewards having played with everybody.`,
   "day-one": `Play in the very first recorded session. Nobody can earn this one any more.`,
   regular: `Turn up for ${String(REGULAR_SESSIONS)} sessions in a row. Counted in sessions that were actually played, so a week nobody booked will not break your run.`,
+  "sets-played": `Play ${String(SET_MILESTONES[0])} sets, then ${String(SET_MILESTONES[1])} and ${String(SET_MILESTONES[2])}. Won or lost makes no difference — every set you are on court for counts, and nobody can take it back.`,
+  "sessions-played": `Turn up for ${String(SESSION_MILESTONES[0])} sessions in total, then ${String(SESSION_MILESTONES[1])} and ${String(SESSION_MILESTONES[2])}. Unlike Regular, a missed Sunday does not reset anything — it just waits for you.`,
 };
 
 /** Collapse repeats into one chip with a count rather than a wall of copies. */
@@ -313,22 +326,53 @@ const collapseBadges = (row: Row): Array<[BadgeKind, { label: string; count: num
 };
 
 /** Badges whose label already carries their number must not also get a ×n. */
-const LABEL_CARRIES_COUNT = new Set<BadgeKind>(["longest-streak", "well-travelled", "regular"]);
+const LABEL_CARRIES_COUNT = new Set<BadgeKind>([
+  "longest-streak",
+  "well-travelled",
+  "regular",
+  "sets-played",
+  "sessions-played",
+]);
 
 export const badgeChipHtml = (kind: BadgeKind, label: string, count: number): string =>
   `<button class="badge" type="button" data-badge="${kind}" aria-expanded="false">${
     BADGE_ICON[kind]
   } ${esc(label)}${count > 1 && !LABEL_CARRIES_COUNT.has(kind) ? ` ×${String(count)}` : ""}</button>`;
 
+/**
+ * The next milestone or two, and how far off. The one line on the profile that
+ * is about nothing but turning up, so it is shown to everyone, every time —
+ * including a player with no badges yet, who needs it most.
+ */
+function nextUpHtml(row: Row): string {
+  const parts: string[] = [];
+  const sets = nextMilestone(SET_MILESTONES, row.achievements.setsPlayed);
+  if (sets) {
+    parts.push(
+      `${BADGE_ICON["sets-played"]} ${String(sets.target)} sets — ${String(sets.toGo)} to go`,
+    );
+  }
+  const sessions = nextMilestone(SESSION_MILESTONES, row.achievements.sessionsAttended);
+  if (sessions) {
+    parts.push(
+      `${BADGE_ICON["sessions-played"]} ${String(sessions.target)} sessions — ${String(sessions.toGo)} to go`,
+    );
+  }
+  if (parts.length === 0) return "";
+  return `<p class="next-up" data-next-up><span class="next-up-label">Next up:</span> ${parts.join(" · ")}</p>`;
+}
+
 function badgesHtml(row: Row): string {
   if (row.achievements.badges.length === 0) {
     return `<p class="empty">No badges yet. They are worked out from the set log, so they turn up on their own —
-      <button class="inline-link" type="button" data-view="about">see what there is to get</button>.</p>`;
+      <button class="inline-link" type="button" data-view="about">see what there is to get</button>.</p>
+    ${nextUpHtml(row)}`;
   }
   return `<div class="badges">${collapseBadges(row)
     .map(([kind, badge]) => badgeChipHtml(kind, badge.label, badge.count))
     .join("")}</div>
     <p class="badge-how" data-badge-how hidden></p>
+    ${nextUpHtml(row)}
     <p class="foot">Tap a badge to see how it is earned.</p>`;
 }
 
@@ -666,6 +710,8 @@ function badgeLegendHtml(): string {
     "outgrew-seed",
     "well-travelled",
     "regular",
+    "sets-played",
+    "sessions-played",
     "day-one",
   ];
   const name: Record<BadgeKind, string> = {
@@ -676,6 +722,8 @@ function badgeLegendHtml(): string {
     "outgrew-seed": "Outgrew your seeding",
     "well-travelled": "Well travelled",
     regular: "Regular",
+    "sets-played": "Sets played",
+    "sessions-played": "Sessions",
     "day-one": "Day one",
   };
   return `<dl class="legend">${order
