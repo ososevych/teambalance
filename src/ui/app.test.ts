@@ -10,6 +10,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mountApp } from "./app.js";
 import { Store } from "../storage/store.js";
+import { RETRY } from "../storage/github.js";
 import { generateSplits } from "../core/balance.js";
 import { replay } from "../core/replay.js";
 import type { Db, Lineup } from "../core/types.js";
@@ -63,6 +64,8 @@ const click = async (root: HTMLElement, label: string): Promise<void> => {
 };
 
 beforeEach(() => {
+  // Keep the retry count, drop the sleeping.
+  RETRY.delaysMs = RETRY.delaysMs.map(() => 0);
   vi.stubGlobal("localStorage", {
     getItem: () => null,
     setItem: () => undefined,

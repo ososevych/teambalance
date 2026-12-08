@@ -21,11 +21,17 @@ export const AVATAR_CACHE_KEY = "teambalance.avatars";
  *    single-writer model is safe, so it is modelled explicitly as a conflict
  *    outcome rather than lumped in with "failed".
  *
- * 2. **A failure is never silent.** There is no offline queue (#7, #10), so an
- *    app that looks like it saved when it did not is the one unacceptable
- *    behaviour. Every write returns a discriminated outcome the caller has to
- *    narrow before it can reach the sha — ignoring the failure does not
- *    typecheck.
+ * 2. **A failure is never silent.** An app that looks like it saved when it
+ *    did not is the one unacceptable behaviour. Every write returns a
+ *    discriminated outcome the caller has to narrow before it can reach the
+ *    sha — ignoring the failure does not typecheck.
+ *
+ * 3. **Transient failures are retried, briefly (#25).** A 5xx, a 429 or a
+ *    network throw is tried again a couple of times with a short backoff. That
+ *    is safe for writes too, and not by luck: if an attempt landed but its
+ *    response was lost, the retry carries a now-stale sha and comes back as a
+ *    conflict, never as a second commit. The bound is tight on purpose — the
+ *    hall needs a fast honest failure more than a slow heroic one.
  */
 
 export const EMPTY_DB: Db = { schemaVersion: 1, players: [], sessions: [] };
@@ -90,8 +96,67 @@ const encodeBase64 = (text: string): string => {
 const describeStatus = (status: number): string | null => {
   if (status === 401) return "That token was rejected. Check it has not expired or been revoked.";
   if (status === 403) return "That token is missing Contents write access to the data repo.";
+  if (status === 429) return "GitHub is asking us to slow down. Wait a moment and try again.";
+  if (status >= 500) {
+    return `GitHub is having trouble right now (${String(status)}). That is on GitHub's side, not your token — try again in a moment.`;
+  }
   return null;
 };
+
+/**
+ * Whether a failure is about the credential rather than the connection. Only
+ * these belong on the token screen; anything else wants a **Try again** on the
+ * screen the organizer is already looking at (#25).
+ */
+export const isCredentialProblem = (error: unknown): boolean =>
+  error instanceof StorageError && (error.status === 401 || error.status === 403);
+
+/**
+ * The backoff between attempts. Two retries, so three attempts and at most a
+ * few seconds in all. Exported mutable so the tests can run without sleeping.
+ */
+export const RETRY = {
+  delaysMs: [400, 1200] as number[],
+  /** A Retry-After longer than this is not worth waiting for in the hall. */
+  maxRetryAfterMs: 5000,
+};
+
+const isTransient = (status: number): boolean => status >= 500 || status === 429;
+
+const sleep = (ms: number): Promise<void> =>
+  ms <= 0 ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Honour a Retry-After given in seconds, within the bound; otherwise back off. */
+const waitBefore = (attempt: number, response: Response | null): number => {
+  const fallback = RETRY.delaysMs[attempt] ?? 0;
+  const header = response?.headers?.get?.("Retry-After");
+  if (header === null || header === undefined) return fallback;
+  const seconds = Number(header);
+  if (!Number.isFinite(seconds) || seconds < 0) return fallback;
+  return Math.min(seconds * 1000, RETRY.maxRetryAfterMs);
+};
+
+/**
+ * `fetch`, retried on a network throw, a 5xx or a 429. Returns the last
+ * response, or rethrows the last network error once the attempts run out, so
+ * the caller still decides what the failure means.
+ */
+async function fetchWithRetry(url: string, init: RequestInit): Promise<Response> {
+  const attempts = RETRY.delaysMs.length + 1;
+  for (let attempt = 0; ; attempt++) {
+    const last = attempt === attempts - 1;
+    let response: Response;
+    try {
+      response = await fetch(url, init);
+    } catch (error) {
+      if (last) throw error;
+      await sleep(waitBefore(attempt, null));
+      continue;
+    }
+    if (last || !isTransient(response.status)) return response;
+    await sleep(waitBefore(attempt, response));
+  }
+}
 
 /** Fetch one file. Null means it does not exist, which is not an error. */
 export async function getFile(
@@ -100,7 +165,7 @@ export async function getFile(
 ): Promise<{ text: string; sha: string } | null> {
   let response: Response;
   try {
-    response = await fetch(apiUrl(path, true), { headers: headers(token) });
+    response = await fetchWithRetry(apiUrl(path, true), { headers: headers(token) });
   } catch {
     throw new StorageError("Could not reach GitHub. Check the connection and try again.");
   }
@@ -135,7 +200,7 @@ export async function putFile(args: {
 
   let response: Response;
   try {
-    response = await fetch(apiUrl(args.path, false), {
+    response = await fetchWithRetry(apiUrl(args.path, false), {
       method: "PUT",
       headers: { ...headers(args.token), "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -146,13 +211,27 @@ export async function putFile(args: {
 
   // 409 is the documented conflict. 422 covers a sha that is absent or stale
   // on an existing file, which is the same situation wearing a different code.
+  //
+  // The fresher state has to actually be read. A conflict whose re-read failed
+  // is a failure, not a conflict with an empty document: handing back an
+  // empty one would make the screen look empty while the data is fine (#25).
   if (response.status === 409 || response.status === 422) {
-    const theirs = await loadDocumentFrom(args.token, args.path).catch(() => null);
+    let theirs: LoadedDocument;
+    try {
+      theirs = await loadDocumentFrom(args.token, args.path);
+    } catch {
+      return {
+        ok: false,
+        kind: "failed",
+        message: "Nothing was saved — this data changed somewhere else, and the newer copy could not be read. Try again.",
+        status: response.status,
+      };
+    }
     return {
       ok: false,
       kind: "conflict",
       message: "Nothing was saved — this data changed somewhere else since it was loaded.",
-      theirs: theirs ?? { db: EMPTY_DB, sha: null },
+      theirs,
     };
   }
 
@@ -160,7 +239,10 @@ export async function putFile(args: {
     return {
       ok: false,
       kind: "failed",
-      message: describeStatus(response.status) ?? `Nothing was saved — GitHub returned ${String(response.status)}.`,
+      message:
+        response.status === 401 || response.status === 403
+          ? (describeStatus(response.status) as string)
+          : `Nothing was saved — ${describeStatus(response.status) ?? `GitHub returned ${String(response.status)}.`}`,
       status: response.status,
     };
   }
