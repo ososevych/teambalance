@@ -58,12 +58,19 @@ export const TOLERANCE = 15;
  *  and the weight per session by recency (most recent first). */
 export const REPEAT_WEIGHTS = [3, 2, 1] as const;
 
-/** Balancer: weight per lineup already played in the session in progress.
- *  Heavier than the most recent past session (3), because the people a player
- *  has just stood next to are the ones a rebalance should split up first.
- *  Counted per lineup, so a pair kept together through two lineups is
- *  penalised twice. Only consulted on rebalance, inside the tolerance band. */
+/** Balancer: weight for a pair who shared one lineup already played in the
+ *  session in progress. Heavier than the most recent past session (3), because
+ *  the people a player has just stood next to are the ones a rebalance should
+ *  split up first. Only consulted on rebalance, inside the tolerance band. */
 export const SESSION_REPEAT_WEIGHT = 4;
+
+/** Balancer: how steeply that weight grows with the lineups a pair has shared
+ *  tonight — k lineups cost SESSION_REPEAT_WEIGHT * k^3, so 4, 32, 108, 256.
+ *  Linear (and 2^k, whose 1:2 first step is the same) lets a greedy rebalance
+ *  move whole trios together in a flat pool, keeping them teammates all
+ *  session. Squared fixes three lineups but still leaves a stuck pair after
+ *  five; cubed reaches the pigeonhole minimum in both. */
+export const SESSION_REPEAT_EXPONENT = 3;
 
 /** Rebalance: players who must change side versus the current lineup. Two is
  *  one pair swapped — the smallest change that is a real change. */

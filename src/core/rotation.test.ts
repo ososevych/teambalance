@@ -19,6 +19,11 @@ const ids = (n: number): PlayerId[] => Array.from({ length: n }, (_, i) => `p${S
 
 const flat = (players: PlayerId[]): Standings => standingsOf(Object.fromEntries(players.map((id) => [id, 1500])));
 
+/** A near-flat pool: ratings within a dozen points of each other, as after a
+ *  first session from equal seeds. Balance barely constrains the choice. */
+const nearFlat = (players: PlayerId[]): Standings =>
+  standingsOf(Object.fromEntries(players.map((id, i) => [id, 1494 + ((i * 7) % 5) * 3])));
+
 /** A spread pool, so balance actually constrains the choice. */
 const spread = (players: PlayerId[]): Standings =>
   standingsOf(Object.fromEntries(players.map((id, i) => [id, 1750 - i * 23])));
@@ -138,55 +143,69 @@ describe("rotation over an evening", () => {
   };
 
   /**
-   * Three lineups give each player one of 2^3 = 8 "which side each time"
-   * patterns, and two players share a pattern exactly when they were together
-   * all evening. By pigeonhole some pairs always are: n players spread as
-   * evenly as possible over 8 patterns gives the minimum.
+   * L lineups give each player one of 2^L "which side each time" patterns, and
+   * two players share a pattern exactly when they were together all evening.
+   * By pigeonhole some pairs always are: n players spread as evenly as
+   * possible over the patterns gives the minimum — 4, 5 and 6 for 12, 13 and
+   * 14 players over three lineups, and zero over five.
    */
-  const pigeonholeMinimum = (n: number): number => {
-    const per = Math.floor(n / 8);
-    const extra = n % 8;
+  const pigeonholeMinimum = (n: number, lineups: number): number => {
+    const patterns = 2 ** lineups;
+    const per = Math.floor(n / patterns);
+    const extra = n % patterns;
     const pairs = (k: number) => (k * (k - 1)) / 2;
-    return extra * pairs(per + 1) + (8 - extra) * pairs(per);
+    return extra * pairs(per + 1) + (patterns - extra) * pairs(per);
   };
 
-  for (const n of [12, 13, 14]) {
-    it(`keeps almost nobody together all evening with a realistic pool (${String(n)} players, 3 lineups)`, () => {
-      const players = ids(n);
-      const lineups = playEvening(players, spread(players), 2);
-      expect(stuckPairs(players, lineups)).toBeLessThanOrEqual(pigeonholeMinimum(n) + 1);
-    });
-  }
+  // The session penalty grows with the cube of lineups shared. With a linear
+  // one the greedy rebalance moved whole trios together in a flat pool: lineup
+  // 2 was {0,1,2,6,7,8} and lineup 3 {0,1,2,9,10,11}, so 0, 1 and 2 never left
+  // each other all evening — 12 stuck pairs for 12 players where 4 is possible.
+  for (const [pool, make] of [
+    ["realistic", spread],
+    ["near-flat", nearFlat],
+    ["flat", flat],
+  ] as const) {
+    for (const n of [12, 13, 14]) {
+      it(`keeps as few as possible together all evening (${String(n)} players, ${pool} pool, 3 lineups)`, () => {
+        const players = ids(n);
+        const lineups = playEvening(players, make(players), 2);
+        expect(stuckPairs(players, lineups)).toBe(pigeonholeMinimum(n, 3));
+      });
+    }
 
-  // KNOWN GAP. The session penalty sums pairs over lineups and is minimised one
-  // rebalance at a time. In a flat pool (cold start: everyone seeded at the
-  // same star) that greedy choice moves whole trios together: lineup 2 is
-  // {0,1,2,6,7,8} and lineup 3 {0,1,2,9,10,11}, so 0, 1 and 2 never leave each
-  // other all evening — 12 stuck pairs where 4 is possible. Flip to `it` once
-  // the penalty grows faster than linearly with repeats.
-  it.fails("keeps almost nobody together all evening even in a flat pool (12 players, 3 lineups)", () => {
-    const players = ids(12);
-    const lineups = playEvening(players, flat(players), 2);
-    expect(stuckPairs(players, lineups)).toBeLessThanOrEqual(pigeonholeMinimum(12) + 1);
-  });
+    for (const n of [10, 11, 12, 13, 14]) {
+      it(`keeps nobody together all evening over four rebalances (${String(n)} players, ${pool} pool)`, () => {
+        const players = ids(n);
+        const lineups = playEvening(players, make(players), 4);
+        expect(lineups).toHaveLength(5);
+        expect(stuckPairs(players, lineups)).toBe(0);
+      });
+    }
+  }
 
   it("stays deterministic across a whole evening", () => {
     const players = ids(13);
     expect(playEvening(players, spread(players), 3)).toEqual(playEvening(players, spread(players), 3));
   });
 
-  it("keeps every rebalance inside the tolerance band of the best possible split", () => {
-    const players = ids(12);
-    const standings = spread(players);
-    const best = Math.min(
-      ...generateSplits({ attendees: players, standings, playersOnCourt: 6 }).shortlist.map((c) => c.balanceCost),
-    );
-    for (const l of playEvening(players, standings, 4).slice(1)) {
-      // The MIN_HAMMING filter may push the best legal split above the global
-      // best, but never by more than the band plus what a single swap costs.
-      expect(balanceCost(l.sideA, l.sideB, standings, 6)).toBeLessThan(best + 15 + 60);
-    }
-  });
+  for (const [pool, make] of [
+    ["realistic", spread],
+    ["near-flat", nearFlat],
+  ] as const) {
+    it(`keeps every rebalance inside the tolerance band of the best possible split (${pool} pool)`, () => {
+      const players = ids(12);
+      const standings = make(players);
+      const best = Math.min(
+        ...generateSplits({ attendees: players, standings, playersOnCourt: 6 }).shortlist.map((c) => c.balanceCost),
+      );
+      for (const l of playEvening(players, standings, 4).slice(1)) {
+        // The MIN_HAMMING filter may push the best legal split above the global
+        // best, but never by more than the band plus what a single swap costs.
+        expect(balanceCost(l.sideA, l.sideB, standings, 6)).toBeLessThan(best + 15 + 60);
+      }
+    });
+  }
 });
 
 describe("the rotating seventh", () => {
