@@ -2,6 +2,7 @@ import {
   MIN_HAMMING,
   RANK_WEIGHT,
   REPEAT_WEIGHTS,
+  SESSION_REPEAT_EXPONENT,
   SESSION_REPEAT_WEIGHT,
   TOLERANCE,
 } from "./constants.js";
@@ -124,6 +125,13 @@ export function recentTeammates(pastSessions: Session[]): Map<string, number> {
  * session: within one session, being kept together through two lineups is
  * exactly the repetition a rebalance is meant to break. Rosters come from the
  * set records, so a lineup that was never played does not count.
+ *
+ * The weight grows with the cube of the lineups shared, not linearly. Each
+ * rebalance is chosen greedily, and with a linear weight a pair kept together
+ * twice costs the same as two pairs kept together once — so in a flat pool the
+ * cheapest move is to shift whole trios as a block, and they stay teammates
+ * all session. Making a repeat repeat cost far more than a first repeat breaks
+ * those blocks up first.
  */
 export function sessionTeammates(session: Pick<Session, "sets">): Map<string, number> {
   const pairsByLineup = new Map<number, Set<string>>();
@@ -138,10 +146,12 @@ export function sessionTeammates(session: Pick<Session, "sets">): Map<string, nu
     }
     pairsByLineup.set(set.lineupSeq, seen);
   }
-  const weights = new Map<string, number>();
+  const lineupsShared = new Map<string, number>();
   for (const seen of pairsByLineup.values()) {
-    for (const key of seen) weights.set(key, (weights.get(key) ?? 0) + SESSION_REPEAT_WEIGHT);
+    for (const key of seen) lineupsShared.set(key, (lineupsShared.get(key) ?? 0) + 1);
   }
+  const weights = new Map<string, number>();
+  for (const [key, k] of lineupsShared) weights.set(key, SESSION_REPEAT_WEIGHT * k ** SESSION_REPEAT_EXPONENT);
   return weights;
 }
 

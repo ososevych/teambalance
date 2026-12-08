@@ -272,9 +272,18 @@ describe("rebalance within a session", () => {
     const tonight = {
       sets: [set(1, ["a", "b"], ["c", "d"]), set(1, ["a", "b"], ["c", "d"]), set(2, ["a", "b"], ["c", "d"])],
     };
-    // Two lineups played together, at the session weight each.
-    expect(sessionTeammates(tonight).get("a|b")).toBe(8);
+    // Two lineups played together: 4 * 2^3, not 4 * 3 for three sets.
+    expect(sessionTeammates(tonight).get("a|b")).toBe(32);
     expect(sessionTeammates(tonight).get("a|c")).toBeUndefined();
+  });
+
+  it("makes each further lineup together cost more than the one before", () => {
+    const lineups = (k: number) => ({ sets: Array.from({ length: k }, (_, i) => set(i + 1, ["a", "b"], ["c", "d"])) });
+    const w = [1, 2, 3, 4].map((k) => sessionTeammates(lineups(k)).get("a|b")!);
+    expect(w).toEqual([4, 32, 108, 256]);
+    // A pair kept together twice must outweigh several pairs kept together once,
+    // or a rebalance would rather move a stuck trio as a block.
+    expect(w[1]!).toBeGreaterThan(3 * w[0]!);
   });
 
   it("ignores a lineup that was never played", () => {
