@@ -141,6 +141,12 @@ const waitBefore = (attempt: number, response: Response | null): number => {
  * `fetch`, retried on a network throw, a 5xx or a 429. Returns the last
  * response, or rethrows the last network error once the attempts run out, so
  * the caller still decides what the failure means.
+ *
+ * Never from the browser's HTTP cache: the contents API answers with
+ * `Cache-Control: public, max-age=60` and no `Vary: Authorization`, so a cached
+ * read can be up to a minute old (a set just recorded missing after a reload,
+ * a stale sha) or can be the dashboard's anonymous read, which hides a revoked
+ * token until the first write.
  */
 async function fetchWithRetry(url: string, init: RequestInit): Promise<Response> {
   const attempts = RETRY.delaysMs.length + 1;
@@ -148,7 +154,7 @@ async function fetchWithRetry(url: string, init: RequestInit): Promise<Response>
     const last = attempt === attempts - 1;
     let response: Response;
     try {
-      response = await fetch(url, init);
+      response = await fetch(url, { ...init, cache: "no-store" });
     } catch (error) {
       if (last) throw error;
       await sleep(waitBefore(attempt, null));
