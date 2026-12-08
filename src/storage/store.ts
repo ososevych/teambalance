@@ -2,6 +2,10 @@ import { loadDocument, saveDocument, type LoadedDocument, type SaveOutcome } fro
 import { replay } from "../core/replay.js";
 import type { Db, Standings } from "../core/types.js";
 
+const sameDocument = (a: Db, b: Db): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+const isEmpty = (db: Db): boolean => db.players.length === 0 && db.sessions.length === 0;
+
 /**
  * Holds the loaded document and the blob sha that every write needs.
  *
@@ -10,6 +14,7 @@ import type { Db, Standings } from "../core/types.js";
  * was, and the screen cannot drift away from what is actually stored — which
  * is the failure mode that matters when there is no offline queue.
  */
+
 export class Store {
   private constructor(
     private readonly token: string,
@@ -40,16 +45,56 @@ export class Store {
   /**
    * Apply a change and persist it.
    *
-   * On conflict the local state is left untouched and the caller is handed the
-   * fresher document, so it can re-apply rather than guess.
+   * On a conflict the fresher document is re-read and the change is applied
+   * to it again, once (#25, #27). Two things make that safe:
+   *
+   * - If the re-read document is already exactly what we were writing, an
+   *   earlier attempt landed and only its response was lost. That is a success,
+   *   and re-applying would record the change twice.
+   * - A conflict whose re-read failed comes back from `putFile` as a plain
+   *   failure, so the local document and sha stay exactly as they were.
+   *
+   * And whatever happens, a document that exists is never replaced by an empty
+   * one: that is never a change anybody made on purpose from this screen.
    */
   async commit(mutate: (draft: Db) => void, message: string): Promise<SaveOutcome> {
     const draft = structuredClone(this.db);
     mutate(draft);
 
-    const outcome = await saveDocument(this.token, draft, this.sha, message);
+    const first = await this.write(draft, this.sha, message);
+    if (first.ok || first.kind !== "conflict") return this.settle(first, draft);
+
+    const theirs = first.theirs;
+    if (theirs.sha !== null && sameDocument(theirs.db, draft)) {
+      return this.settle({ ok: true, sha: theirs.sha }, draft);
+    }
+
+    const rebased = structuredClone(theirs.db);
+    mutate(rebased);
+    const second = await this.write(rebased, theirs.sha, message);
+    if (!second.ok && second.kind !== "conflict") {
+      // The fresher document is real, so adopt it even though our change is not in it.
+      this.db = theirs.db;
+      this.sha = theirs.sha;
+      return second;
+    }
+    return this.settle(second, rebased);
+  }
+
+  private async write(db: Db, sha: string | null, message: string): Promise<SaveOutcome> {
+    if (sha !== null && isEmpty(db)) {
+      return {
+        ok: false,
+        kind: "failed",
+        message: "Nothing was saved — that would have replaced all the stored data with an empty document.",
+      };
+    }
+    return saveDocument(this.token, db, sha, message);
+  }
+
+  private settle(outcome: SaveOutcome, written: Db): SaveOutcome {
     if (outcome.ok) {
-      this.db = draft;
+      this.db = written;
       this.sha = outcome.sha;
     } else if (outcome.kind === "conflict") {
       this.db = outcome.theirs.db;

@@ -1,5 +1,13 @@
 import { DATA_REPO } from "./config.js";
-import { clearAvatarCache, clearToken, getToken, loadAvatars, setToken, StorageError } from "./storage/github.js";
+import {
+  clearAvatarCache,
+  clearToken,
+  getToken,
+  isCredentialProblem,
+  loadAvatars,
+  setToken,
+  StorageError,
+} from "./storage/github.js";
 import { Store } from "./storage/store.js";
 import { mountApp } from "./ui/app.js";
 import { el, text } from "./ui/dom.js";
@@ -72,6 +80,29 @@ function renderTokenScreen(error?: string): void {
   input.focus();
 }
 
+/**
+ * A load that failed for a reason other than the token: GitHub hiccuped or the
+ * hall wifi dropped. The token is fine, so the way out is to try again, not to
+ * re-paste it (#25).
+ */
+function renderLoadFailed(message: string): void {
+  app!.replaceChildren();
+  const screen = el<HTMLElement>(`<div class="phone"><div class="pad"></div></div>`);
+  const pad = screen.firstElementChild as HTMLElement;
+  pad.append(
+    el(`<div><div class="eyebrow">teambalance · hosting</div><h1>Could not load the data</h1></div>`),
+    el(`<div class="notice">${text(message)}</div>`),
+    el(`<p class="muted" style="margin:0">Nothing has been lost — the data is safe in the repo.
+        This screen only means this phone could not read it just now.</p>`),
+  );
+  const retry = el<HTMLButtonElement>(`<button class="cta">Try again</button>`);
+  retry.addEventListener("click", () => void boot());
+  const other = el<HTMLButtonElement>(`<button class="cta ghost">Use a different token</button>`);
+  other.addEventListener("click", () => forgetToken());
+  pad.append(retry, other);
+  app!.append(screen);
+}
+
 const forgetToken = (): void => {
   clearToken();
   clearAvatarCache();
@@ -88,17 +119,18 @@ async function boot(): Promise<void> {
   app!.replaceChildren(el(`<div class="phone"><div class="pad"><p class="muted">Loading…</p></div></div>`));
 
   try {
-    const store = await Store.open(token);
-    const avatars = await loadAvatars(token);
+    // Independent reads, so neither waits on the other. `loadAvatars` already
+    // degrades to no photos on its own, so only the document can fail boot.
+    const [store, avatars] = await Promise.all([Store.open(token), loadAvatars(token)]);
     mountApp({ root: app!, store, avatars, token, onForgetToken: forgetToken });
   } catch (error) {
     // Never fail quietly. An app that looks empty when it is actually broken is
-    // the one thing that must not happen at the hall.
-    renderTokenScreen(
-      error instanceof StorageError
-        ? error.message
-        : "Could not reach GitHub. Check the connection and try again.",
-    );
+    // the one thing that must not happen at the hall. And only a rejected
+    // token belongs on the token screen — a 500 is not a credential problem.
+    const message =
+      error instanceof StorageError ? error.message : "Could not reach GitHub. Check the connection and try again.";
+    if (isCredentialProblem(error)) renderTokenScreen(message);
+    else renderLoadFailed(message);
   }
 }
 

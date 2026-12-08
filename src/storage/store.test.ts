@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Store } from "./store.js";
+import { RETRY } from "./github.js";
 import type { Db } from "../core/types.js";
 
 const TOKEN = "github_pat_example";
@@ -23,8 +24,10 @@ const dbWith = (names: string[]): Db => ({
 const docResponse = (db: Db, sha: string) => jsonResponse(200, { content: base64(JSON.stringify(db)), sha });
 
 let fetchMock: ReturnType<typeof vi.fn>;
+const realDelays = [...RETRY.delaysMs];
 
 beforeEach(() => {
+  RETRY.delaysMs = realDelays.map(() => 0);
   fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
   vi.stubGlobal("localStorage", {
@@ -35,6 +38,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  RETRY.delaysMs = [...realDelays];
   vi.unstubAllGlobals();
 });
 
@@ -74,7 +78,7 @@ describe("Store", () => {
   it("leaves local state untouched when the write fails", async () => {
     fetchMock
       .mockResolvedValueOnce(docResponse(dbWith(["Andrii"]), "sha1"))
-      .mockResolvedValueOnce(jsonResponse(500, {}));
+      .mockResolvedValue(jsonResponse(500, {}));
 
     const store = await Store.open(TOKEN);
     const outcome = await store.commit((draft) => {
@@ -86,12 +90,32 @@ describe("Store", () => {
     expect(store.snapshot().players.map((p) => p.id)).toEqual(["andrii"]);
   });
 
-  it("adopts the other side's document on a conflict, discarding the local change", async () => {
+  it("re-applies the change to the other side's document on a conflict", async () => {
     const theirs = dbWith(["Andrii", "Dmytro"]);
     fetchMock
       .mockResolvedValueOnce(docResponse(dbWith(["Andrii"]), "sha1"))
       .mockResolvedValueOnce(jsonResponse(409, {}))
-      .mockResolvedValueOnce(docResponse(theirs, "theirs"));
+      .mockResolvedValueOnce(docResponse(theirs, "theirs"))
+      .mockResolvedValueOnce(jsonResponse(200, { content: { sha: "merged" } }));
+
+    const store = await Store.open(TOKEN);
+    const outcome = await store.commit((draft) => {
+      draft.players.push({ id: "vika", name: "Vika", active: true, seedRating: 1650 });
+    }, "add Vika");
+
+    expect(outcome).toEqual({ ok: true, sha: "merged" });
+    expect(store.snapshot().players.map((p) => p.id)).toEqual(["andrii", "dmytro", "vika"]);
+    const retried = JSON.parse((fetchMock.mock.calls[3]![1] as RequestInit).body as string) as { sha: string };
+    expect(retried.sha).toBe("theirs");
+  });
+
+  it("adopts the other side's document when the re-applied write conflicts again", async () => {
+    fetchMock
+      .mockResolvedValueOnce(docResponse(dbWith(["Andrii"]), "sha1"))
+      .mockResolvedValueOnce(jsonResponse(409, {}))
+      .mockResolvedValueOnce(docResponse(dbWith(["Andrii", "Dmytro"]), "theirs"))
+      .mockResolvedValueOnce(jsonResponse(409, {}))
+      .mockResolvedValueOnce(docResponse(dbWith(["Andrii", "Dmytro", "Marta"]), "newest"));
 
     const store = await Store.open(TOKEN);
     const outcome = await store.commit((draft) => {
@@ -100,7 +124,81 @@ describe("Store", () => {
 
     expect(outcome.ok).toBe(false);
     if (outcome.ok || outcome.kind !== "conflict") throw new Error("expected a conflict");
-    expect(store.snapshot().players.map((p) => p.id)).toEqual(["andrii", "dmytro"]);
+    expect(store.snapshot().players.map((p) => p.id)).toEqual(["andrii", "dmytro", "marta"]);
+  });
+
+  it("treats a conflict as success when an earlier attempt already landed", async () => {
+    // The first PUT 500s after GitHub has committed it; the retry then
+    // conflicts, and the re-read shows exactly what we were writing.
+    const ours = dbWith(["Andrii", "Vika"]);
+    ours.players[1]!.seedRating = 1650;
+    fetchMock
+      .mockResolvedValueOnce(docResponse(dbWith(["Andrii"]), "sha1"))
+      .mockResolvedValueOnce(jsonResponse(500, {}))
+      .mockResolvedValueOnce(jsonResponse(409, {}))
+      .mockResolvedValueOnce(docResponse(ours, "landed"));
+
+    const store = await Store.open(TOKEN);
+    const outcome = await store.commit((draft) => {
+      draft.players.push({ id: "vika", name: "Vika", active: true, seedRating: 1650 });
+    }, "add Vika");
+
+    expect(outcome).toEqual({ ok: true, sha: "landed" });
+    // Not applied a second time.
+    expect(store.snapshot().players.map((p) => p.id)).toEqual(["andrii", "vika"]);
+    expect(fetchMock.mock.calls.filter((call) => (call[1] as RequestInit | undefined)?.method === "PUT")).toHaveLength(2);
+  });
+
+  it("leaves the document and sha byte-identical when a conflict's re-read fails", async () => {
+    const original = dbWith(["Andrii", "Dmytro"]);
+    fetchMock
+      .mockResolvedValueOnce(docResponse(original, "sha1"))
+      .mockResolvedValueOnce(jsonResponse(409, {}))
+      .mockResolvedValueOnce(jsonResponse(500, {}))
+      .mockResolvedValueOnce(jsonResponse(500, {}))
+      .mockResolvedValueOnce(jsonResponse(500, {}));
+
+    const store = await Store.open(TOKEN);
+    const before = JSON.stringify(store.snapshot());
+    const outcome = await store.commit((draft) => {
+      draft.players.push({ id: "vika", name: "Vika", active: true, seedRating: 1650 });
+    }, "add Vika");
+
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) throw new Error("expected a failure");
+    expect(outcome.kind).toBe("failed");
+    expect(JSON.stringify(store.snapshot())).toBe(before);
+    expect(store.isFirstRun).toBe(false);
+
+    // And the next write still carries the sha that was loaded.
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { content: { sha: "sha2" } }));
+    await store.commit(() => undefined, "noop");
+    const body = JSON.parse((fetchMock.mock.calls.at(-1)![1] as RequestInit).body as string) as { sha: string };
+    expect(body.sha).toBe("sha1");
+  });
+
+  it("never replaces an existing document with an empty one", async () => {
+    fetchMock.mockResolvedValueOnce(docResponse(dbWith(["Andrii"]), "sha1"));
+    const store = await Store.open(TOKEN);
+    const outcome = await store.commit((draft) => {
+      draft.players = [];
+    }, "wipe");
+
+    expect(outcome.ok).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(store.snapshot().players.map((p) => p.id)).toEqual(["andrii"]);
+  });
+
+  it("opens through a 500 on the first read", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(500, {})).mockResolvedValueOnce(docResponse(dbWith(["Andrii"]), "sha1"));
+    const store = await Store.open(TOKEN);
+    expect(store.isFirstRun).toBe(false);
+    expect(store.snapshot().players.map((p) => p.id)).toEqual(["andrii"]);
+  });
+
+  it("refuses to open on a failed read rather than showing an empty pool", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(503, {}));
+    await expect(Store.open(TOKEN)).rejects.toThrow(/GitHub's side/);
   });
 
   it("does not mutate the live document when the mutation throws", async () => {
