@@ -2,6 +2,10 @@ import { loadDocument, saveDocument, type LoadedDocument, type SaveOutcome } fro
 import { replay } from "../core/replay.js";
 import type { Db, Standings } from "../core/types.js";
 
+const sameDocument = (a: Db, b: Db): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+const isEmpty = (db: Db): boolean => db.players.length === 0 && db.sessions.length === 0;
+
 /**
  * Holds the loaded document and the blob sha that every write needs.
  *
@@ -10,9 +14,6 @@ import type { Db, Standings } from "../core/types.js";
  * was, and the screen cannot drift away from what is actually stored — which
  * is the failure mode that matters when there is no offline queue.
  */
-const sameDocument = (a: Db, b: Db): boolean => JSON.stringify(a) === JSON.stringify(b);
-
-const isEmpty = (db: Db): boolean => db.players.length === 0 && db.sessions.length === 0;
 
 export class Store {
   private constructor(
