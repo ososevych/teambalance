@@ -93,6 +93,12 @@ describe("encoding", () => {
 });
 
 describe("loading", () => {
+  it("bypasses the browser cache, since GitHub marks contents public for a minute", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(404, {}));
+    await loadDocument(TOKEN);
+    expect((fetchMock.mock.calls[0]![1] as RequestInit).cache).toBe("no-store");
+  });
+
   it("treats a missing document as a first run, not a failure", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(404, {}));
     const loaded = await loadDocument(TOKEN);
