@@ -22,7 +22,8 @@ export const AVATAR_CACHE_KEY = "teambalance.avatars";
  *    outcome rather than lumped in with "failed".
  *
  * 2. **A failure is never silent.** An app that looks like it saved when it
- *    did not is the one unacceptable behaviour. Every write returns a
+ *    did not is the one unacceptable behaviour. (A failed write is kept on the
+ *    phone by `Store` — ADR 0005 — but always shown as not synced yet.) Every write returns a
  *    discriminated outcome the caller has to narrow before it can reach the
  *    sha — ignoring the failure does not typecheck.
  *

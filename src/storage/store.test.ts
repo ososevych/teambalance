@@ -75,7 +75,7 @@ describe("Store", () => {
     expect(body.sha).toBe("sha2");
   });
 
-  it("leaves local state untouched when the write fails", async () => {
+  it("keeps a change GitHub could not store, and says it is not synced", async () => {
     fetchMock
       .mockResolvedValueOnce(docResponse(dbWith(["Andrii"]), "sha1"))
       .mockResolvedValue(jsonResponse(500, {}));
@@ -85,9 +85,11 @@ describe("Store", () => {
       draft.players.push({ id: "vika", name: "Vika", active: true, seedRating: 1650 });
     }, "add Vika");
 
-    expect(outcome.ok).toBe(false);
-    // The screen must not show a player who was never stored.
-    expect(store.snapshot().players.map((p) => p.id)).toEqual(["andrii"]);
+    expect(outcome).toMatchObject({ ok: true, synced: false });
+    // On screen, and honestly marked as waiting (ADR 0005).
+    expect(store.snapshot().players.map((p) => p.id)).toEqual(["andrii", "vika"]);
+    expect(store.unsynced).toBe(1);
+    expect(store.syncProblem).toMatch(/^Nothing was saved/);
   });
 
   it("re-applies the change to the other side's document on a conflict", async () => {
@@ -103,7 +105,7 @@ describe("Store", () => {
       draft.players.push({ id: "vika", name: "Vika", active: true, seedRating: 1650 });
     }, "add Vika");
 
-    expect(outcome).toEqual({ ok: true, sha: "merged" });
+    expect(outcome).toEqual({ ok: true, synced: true });
     expect(store.snapshot().players.map((p) => p.id)).toEqual(["andrii", "dmytro", "vika"]);
     const retried = JSON.parse((fetchMock.mock.calls[3]![1] as RequestInit).body as string) as { sha: string };
     expect(retried.sha).toBe("theirs");
@@ -143,38 +145,37 @@ describe("Store", () => {
       draft.players.push({ id: "vika", name: "Vika", active: true, seedRating: 1650 });
     }, "add Vika");
 
-    expect(outcome).toEqual({ ok: true, sha: "landed" });
+    expect(outcome).toEqual({ ok: true, synced: true });
+    expect(store.unsynced).toBe(0);
     // Not applied a second time.
     expect(store.snapshot().players.map((p) => p.id)).toEqual(["andrii", "vika"]);
     expect(fetchMock.mock.calls.filter((call) => (call[1] as RequestInit | undefined)?.method === "PUT")).toHaveLength(2);
   });
 
-  it("leaves the document and sha byte-identical when a conflict's re-read fails", async () => {
-    const original = dbWith(["Andrii", "Dmytro"]);
+  it("never empties the document when a conflict's re-read fails (#25)", async () => {
     fetchMock
-      .mockResolvedValueOnce(docResponse(original, "sha1"))
+      .mockResolvedValueOnce(docResponse(dbWith(["Andrii", "Dmytro"]), "sha1"))
       .mockResolvedValueOnce(jsonResponse(409, {}))
-      .mockResolvedValueOnce(jsonResponse(500, {}))
-      .mockResolvedValueOnce(jsonResponse(500, {}))
-      .mockResolvedValueOnce(jsonResponse(500, {}));
+      .mockResolvedValue(jsonResponse(500, {}));
 
     const store = await Store.open(TOKEN);
-    const before = JSON.stringify(store.snapshot());
     const outcome = await store.commit((draft) => {
       draft.players.push({ id: "vika", name: "Vika", active: true, seedRating: 1650 });
     }, "add Vika");
 
-    expect(outcome.ok).toBe(false);
-    if (outcome.ok) throw new Error("expected a failure");
-    expect(outcome.kind).toBe("failed");
-    expect(JSON.stringify(store.snapshot())).toBe(before);
+    // Kept as unsynced, on top of the document that was loaded — not swapped
+    // for an empty one, and not mistaken for a first run.
+    expect(outcome).toMatchObject({ ok: true, synced: false });
+    expect(store.snapshot().players.map((p) => p.id)).toEqual(["andrii", "dmytro", "vika"]);
     expect(store.isFirstRun).toBe(false);
 
-    // And the next write still carries the sha that was loaded.
+    // And the flush still carries the sha that was loaded.
+    fetchMock.mockReset();
     fetchMock.mockResolvedValueOnce(jsonResponse(200, { content: { sha: "sha2" } }));
-    await store.commit(() => undefined, "noop");
-    const body = JSON.parse((fetchMock.mock.calls.at(-1)![1] as RequestInit).body as string) as { sha: string };
+    await store.sync();
+    const body = JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string) as { sha: string };
     expect(body.sha).toBe("sha1");
+    expect(store.unsynced).toBe(0);
   });
 
   it("never replaces an existing document with an empty one", async () => {

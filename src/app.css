@@ -261,6 +261,34 @@ code {
   color: #fff;
 }
 
+/* Changes on this phone that GitHub has not stored yet. Loud enough to notice
+   from across the court, quiet enough not to look like an error. */
+.banner.unsynced {
+  background: var(--warn);
+  color: #fff;
+}
+
+.banner.unsynced .why {
+  font-weight: 400;
+  margin-top: 2px;
+}
+
+.banner.unsynced .actions {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  margin-top: 6px;
+}
+
+.banner.unsynced button {
+  font: inherit;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+}
+
 .shead {
   background: var(--surface);
   border-bottom: 1px solid var(--line);
