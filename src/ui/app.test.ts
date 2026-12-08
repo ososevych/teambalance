@@ -603,7 +603,30 @@ describe("the registration import", () => {
     });
   };
 
-  it("ticks who signed up, moves reserves up to fill the session, and names strangers", async () => {
+  /**
+   * Google answers the sheet; GitHub accepts every write, and each write's
+   * document is kept so a test can see what the pool became.
+   */
+  const sheetAndGithub = (signedUp: Array<[number | null, string]>, writes: Db[] = []) =>
+    vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes("docs.google.com")) return Promise.resolve(sheetReply(signedUp));
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as { content: string };
+        const bytes = Uint8Array.from(atob(body.content), (c) => c.charCodeAt(0));
+        writes.push(JSON.parse(new TextDecoder().decode(bytes)) as Db);
+        return Promise.resolve(okJson({ content: { sha: `sha${String(writes.length + 1)}` } }));
+      }
+      return Promise.resolve(okJson({}));
+    });
+
+  const settle = async (): Promise<void> => {
+    for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
+  const ticked = (root: HTMLElement): string[] =>
+    [...root.querySelectorAll('.prow[aria-pressed="true"] .nm')].map((n) => n.textContent ?? "");
+
+  it("ticks who signed up, moves reserves up, and adds a stranger to the pool", async () => {
     const store = await openStore(dbWithPool());
     const root = mount(store);
     await click(root, "Start a session");
@@ -611,19 +634,146 @@ describe("the registration import", () => {
     const signedUp: Array<[number | null, string]> = [
       [1, "Andrii"], [2, "Dmytro"], [3, "Kateryna"], [4, "Marta"], [5, "Oleksii"], [6, "Stranger"], [null, "Vika"],
     ];
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sheetReply(signedUp)));
+    const writes: Db[] = [];
+    vi.stubGlobal("fetch", sheetAndGithub(signedUp, writes));
 
     const input = root.querySelector<HTMLInputElement>('input[aria-label="Registration sheet link"]')!;
     input.value = "https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg/edit";
     input.dispatchEvent(new Event("input"));
     await click(root, "Tick who signed up");
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await settle();
 
     // Six places plus one reserve is under fourteen, so Vika moves up.
-    expect(root.textContent).toContain("6 here");
-    expect(root.textContent).toContain("Ticked 6 who signed up.");
+    expect(root.textContent).toContain("7 here");
+    expect(root.textContent).toContain("Ticked 7 who signed up.");
+    expect(root.textContent).toContain("New in the pool: Stranger (★★★, change in Manage players).");
     expect(root.textContent).toContain("Moved up from reserve: Vika.");
-    expect(root.textContent).toContain("Not in the pool: Stranger.");
+    expect(ticked(root)).toContain("Stranger");
+    // Stored the way a manual add is: one ordinary write, at the paste default.
+    expect(writes).toHaveLength(1);
+    const added = writes[0]!.players.find((p) => p.name === "Stranger")!;
+    expect(added).toEqual({ id: "stranger", name: "Stranger", active: true, seedRating: 1500 });
+  });
+
+  it("fills all fourteen places when an unknown name is among them, so the next reserve is not dropped", async () => {
+    const store = await openStore(dbWithPool());
+    const root = mount(store);
+    await click(root, "Start a session");
+
+    // 11 pool players + 2 newcomers booked, then reserves: the 14th is Res One.
+    const signedUp: Array<[number | null, string]> = [
+      ...NAMES.slice(0, 6).map((n, i): [number, string] => [i + 1, n]),
+      [7, "New Face"],
+      ...NAMES.slice(6).map((n, i): [number, string] => [i + 8, n]),
+      [13, "Another Face"],
+      [null, "Res One"],
+      [null, "Res Two"],
+    ];
+    vi.stubGlobal("fetch", sheetAndGithub(signedUp));
+    const input = root.querySelector<HTMLInputElement>('input[aria-label="Registration sheet link"]')!;
+    input.value = "https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg/edit";
+    input.dispatchEvent(new Event("input"));
+    await click(root, "Tick who signed up");
+    await settle();
+
+    expect(root.textContent).toContain("14 here");
+    expect(ticked(root)).toHaveLength(14);
+    expect(ticked(root)).toEqual(expect.arrayContaining(["New Face", "Another Face", "Res One"]));
+    expect(ticked(root)).not.toContain("Res Two");
+    expect(root.textContent).toContain("Moved up from reserve: Res One.");
+    expect(root.textContent).toContain("Still on reserve: Res Two.");
+  });
+
+  it("makes an inactive player who signed up active again, and ticks them", async () => {
+    const db = dbWithPool();
+    Object.assign(db.players.find((p) => p.id === "vika")!, { active: false, name: "Vika R." });
+    const store = await openStore(db);
+    const root = mount(store);
+    await click(root, "Start a session");
+
+    const writes: Db[] = [];
+    vi.stubGlobal("fetch", sheetAndGithub([[1, "Andrii"], [2, "vika r."]], writes));
+    const input = root.querySelector<HTMLInputElement>('input[aria-label="Registration sheet link"]')!;
+    input.value = "https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg/edit";
+    input.dispatchEvent(new Event("input"));
+    await click(root, "Tick who signed up");
+    await settle();
+
+    expect(ticked(root)).toEqual(expect.arrayContaining(["Andrii", "Vika R."]));
+    // One full stop, not "Vika R..".
+    const lines = [...root.querySelectorAll(".import > .muted > div")].map((n) => n.textContent);
+    expect(lines).toContain("Active again: Vika R.");
+    expect(store.snapshot().players.find((p) => p.id === "vika")!.active).toBe(true);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.players).toHaveLength(NAMES.length);
+  });
+
+  it("adds nobody twice when the sheet is read again", async () => {
+    const store = await openStore(dbWithPool());
+    const root = mount(store);
+    await click(root, "Start a session");
+
+    const writes: Db[] = [];
+    vi.stubGlobal("fetch", sheetAndGithub([[1, "Andrii"], [2, "Paweł Nowak"], [3, "pawel  nowak"]], writes));
+    const input = root.querySelector<HTMLInputElement>('input[aria-label="Registration sheet link"]')!;
+    input.value = "https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg/edit";
+    input.dispatchEvent(new Event("input"));
+    await click(root, "Tick who signed up");
+    await settle();
+    await click(root, "Tick who signed up");
+    await settle();
+
+    expect(writes).toHaveLength(1);
+    expect(store.snapshot().players.filter((p) => p.name.startsWith("Pa"))).toHaveLength(1);
+    expect(root.textContent).toContain("2 here");
+    expect(root.textContent).not.toContain("New in the pool");
+  });
+
+  it("adds a near-duplicate name but asks whether it is the same person", async () => {
+    const db = dbWithPool();
+    db.players.push({ id: "pawel", name: "Paweł Kowalski", active: true, seedRating: 1650 });
+    const store = await openStore(db);
+    const root = mount(store);
+    await click(root, "Start a session");
+
+    vi.stubGlobal("fetch", sheetAndGithub([[1, "Andrii"], [2, "Pawel K."]]));
+    const input = root.querySelector<HTMLInputElement>('input[aria-label="Registration sheet link"]')!;
+    input.value = "https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg/edit";
+    input.dispatchEvent(new Event("input"));
+    await click(root, "Tick who signed up");
+    await settle();
+
+    expect(ticked(root)).toEqual(expect.arrayContaining(["Andrii", "Pawel K."]));
+    expect(root.textContent).toContain("New: Pawel K. (★★★) — same person as Paweł Kowalski? Rename or delete in Manage players.");
+    expect(root.textContent).not.toContain("New in the pool");
+  });
+
+  it("keeps a newcomer on the phone, ticked and marked unsynced, when GitHub cannot store it", async () => {
+    const store = await openStore(dbWithPool());
+    const root = mount(store);
+    await click(root, "Start a session");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) =>
+        url.includes("docs.google.com")
+          ? Promise.resolve(sheetReply([[1, "Andrii"], [2, "Stranger"]]))
+          : init?.method === "PUT"
+            ? Promise.resolve({ status: 500, ok: false, json: async () => ({}) } as Response)
+            : Promise.resolve(okJson({})),
+      ),
+    );
+    const input = root.querySelector<HTMLInputElement>('input[aria-label="Registration sheet link"]')!;
+    input.value = "https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg/edit";
+    input.dispatchEvent(new Event("input"));
+    await click(root, "Tick who signed up");
+    await settle();
+
+    // Exactly what a manual add does offline (ADR 0005).
+    expect(ticked(root)).toEqual(["Andrii", "Stranger"]);
+    expect(root.textContent).toContain("New in the pool: Stranger");
+    expect(root.textContent).toContain("Not synced yet — 1 change kept on this phone");
+    expect(store.unsynced).toBe(1);
   });
 
   it("ticks by itself on Start once the link is saved in this browser", async () => {

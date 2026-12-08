@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   addPlayers,
+  admitSignUps,
   idFor,
+  NEW_PLAYER_STARS,
   parseRoster,
   removePlayer,
   renamePlayer,
@@ -67,6 +69,12 @@ describe("parsing a pasted roster", () => {
     const result = parseRoster("Vadim\nMarek", [player("vadim", "Vadim")]);
     expect(result.additions).toEqual(["Marek"]);
     expect(result.duplicates).toEqual(["Vadim"]);
+  });
+
+  it("treats a name without its Polish letters as already in the pool, like the sheet does", () => {
+    const result = parseRoster("Pawel\nŁukasz", [player("pawel", "Paweł"), player("lukasz", "Lukasz")]);
+    expect(result.additions).toEqual([]);
+    expect(result.duplicates).toEqual(["Pawel", "Łukasz"]);
   });
 
   it("splits a comma-separated paste but keeps abbreviated surnames intact", () => {
@@ -209,5 +217,37 @@ describe("removing", () => {
     expect(() => removePlayer("maria-sz")(db)).toThrow(/Mark them inactive/);
     expect(db.players.map((p) => p.id)).toContain("maria-sz");
     expect(() => replay(db)).not.toThrow();
+  });
+});
+
+describe("admitting who signed up", () => {
+  const db = (): Db => ({
+    schemaVersion: 1,
+    players: [player("pawel", "Paweł Kowalski"), { ...player("ola", "Ola"), active: false }],
+    sessions: [],
+  });
+
+  it("adds a newcomer at the paste screen's default level, active", () => {
+    const draft = db();
+    admitSignUps(["Stranger"])(draft);
+    expect(draft.players.at(-1)).toEqual({ id: "stranger", name: "Stranger", active: true, seedRating: seedForStars(NEW_PLAYER_STARS) });
+    expect(NEW_PLAYER_STARS).toBe(3);
+  });
+
+  it("reactivates a returning player instead of adding them again", () => {
+    const draft = db();
+    admitSignUps(["OLA"])(draft);
+    expect(draft.players).toHaveLength(2);
+    expect(draft.players.find((p) => p.id === "ola")!.active).toBe(true);
+  });
+
+  it("is idempotent, and never adds a name the pool has under other diacritics", () => {
+    const draft = db();
+    const admit = admitSignUps(["Pawel Kowalski", "Stranger", "stranger", "Ola"]);
+    admit(draft);
+    const once = structuredClone(draft);
+    admit(draft);
+    expect(draft).toEqual(once);
+    expect(draft.players.map((p) => p.id)).toEqual(["pawel", "ola", "stranger"]);
   });
 });

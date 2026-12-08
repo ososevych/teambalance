@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { expectedPlayers, gvizUrl, matchNames, nextRegistration, parseGviz, sheetIdOf, type Row } from "./sheet.js";
+import { expectedPlayers, gvizUrl, matchNames, nextRegistration, parseGviz, planSignUps, sheetIdOf, type Row } from "./sheet.js";
 import type { Player } from "../core/types.js";
 
 const ID = "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg";
@@ -78,7 +78,7 @@ describe("reading the next Sunday", () => {
 });
 
 describe("matching names to the pool", () => {
-  it("forgives spacing and case, and nothing else", () => {
+  it("forgives spacing, case and diacritics, and nothing else", () => {
     const { ids, unknown } = matchNames(["maria sz.", "Cheba ", "Denis  B.", "Denis B"], POOL);
     expect(ids).toEqual(["maria", "cheba", "denis"]);
     expect(unknown).toEqual(["Denis B"]);
@@ -86,6 +86,34 @@ describe("matching names to the pool", () => {
 
   it("does not tick a player twice when signed up twice", () => {
     expect(matchNames(["Alex Y.", "Alex Y."], POOL).ids).toEqual(["alex"]);
+  });
+
+  it("matches a name typed without its Polish letters", () => {
+    const pool = [...POOL, player("pawel", "Paweł Kowalski")];
+    expect(matchNames(["Pawel Kowalski", "PAWEŁ  kowalski"], pool)).toEqual({ ids: ["pawel"], unknown: [] });
+  });
+});
+
+describe("what an import needs from the pool", () => {
+  it("plans to add newcomers and reactivate returning players", () => {
+    const pool = [...POOL, { ...player("ola", "Ola"), active: false }];
+    const plan = planSignUps(["Maria Sz.", "ola", "Stranger"], pool);
+    expect(plan.returning.map((p) => p.id)).toEqual(["ola"]);
+    expect(plan.newcomers).toEqual([{ name: "Stranger", lookalike: null }]);
+  });
+
+  it("flags a newcomer who may be a pool player under another spelling", () => {
+    const pool = [...POOL, player("pawel", "Paweł Kowalski")];
+    expect(planSignUps(["Pawel K."], pool).newcomers).toEqual([{ name: "Pawel K.", lookalike: "Paweł Kowalski" }]);
+  });
+
+  it("does not flag a lookalike who signed up too, as they are two people", () => {
+    const pool = [...POOL, player("pawel", "Paweł Kowalski")];
+    expect(planSignUps(["Paweł Kowalski", "Pawel K."], pool).newcomers).toEqual([{ name: "Pawel K.", lookalike: null }]);
+  });
+
+  it("plans nothing once everyone is in the pool and active", () => {
+    expect(planSignUps(["Maria Sz.", "cheba"], POOL)).toEqual({ returning: [], newcomers: [] });
   });
 });
 
@@ -103,6 +131,15 @@ describe("the first fourteen play", () => {
     const { playing, waiting } = expectedPlayers({ booked: names(15, "b"), reserves: ["r1"] });
     expect(playing).toEqual(names(14, "b"));
     expect(waiting).toEqual(["b15", "r1"]);
+  });
+
+  it("gives someone signed up twice one place, so the next reserve moves up", () => {
+    const { playing, waiting } = expectedPlayers({ booked: [...names(13, "b"), "Paweł"], reserves: ["pawel", "r1", "r2"] });
+    expect(playing).toHaveLength(14);
+    expect(playing.at(-1)).toBe("Paweł");
+    expect(waiting).toEqual(["r1", "r2"]);
+    const late = expectedPlayers({ booked: [...names(12, "b"), "Paweł"], reserves: ["pawel", "r1", "r2"] });
+    expect(late.playing.at(-1)).toBe("r1");
   });
 
   it("ticks everyone when the session is not full", () => {
