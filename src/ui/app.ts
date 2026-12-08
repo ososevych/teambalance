@@ -5,9 +5,9 @@ import { starString } from "../core/stars.js";
 import type { Db, Player, PlayerId, Session, Standings } from "../core/types.js";
 import { replay } from "../core/replay.js";
 import { expectedPlayers, fetchRegistration, getSheetLink, matchNames, setSheetLink } from "../registration/sheet.js";
-import type { Avatars, SaveOutcome } from "../storage/github.js";
+import type { Avatars } from "../storage/github.js";
 import { runConflictCheck, runWriteCheck, type CheckResult } from "../storage/selfcheck.js";
-import type { Store } from "../storage/store.js";
+import type { CommitOutcome, Store } from "../storage/store.js";
 import { avatarHtml } from "./avatar.js";
 import { button, el, text } from "./dom.js";
 import {
@@ -108,7 +108,7 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
     ui.busy = label;
     ui.error = null;
     render();
-    let outcome: SaveOutcome;
+    let outcome: CommitOutcome;
     try {
       outcome = await store.commit(mutate, message);
     } catch (error) {
@@ -118,10 +118,43 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
       return false;
     }
     ui.busy = null;
+    // A change kept on this phone counts as made: it is on screen, and the
+    // sync strip below says plainly that it is not stored yet.
     ui.error = outcome.ok ? null : outcome.message;
     render();
     return outcome.ok;
   };
+
+  /** Send what is waiting, or re-read after opening from the phone's copy. */
+  const sync = async (resolve?: "mine" | "stored"): Promise<void> => {
+    if (ui.busy !== null) return;
+    ui.busy = resolve === "stored" ? "Loading the stored data" : "Syncing";
+    render();
+    try {
+      if (resolve !== undefined) await store.resolve(resolve);
+      else await store.sync();
+    } finally {
+      ui.busy = null;
+      render();
+    }
+  };
+
+  // Changes kept on this phone go out as soon as there is a connection: when
+  // the browser says it is back online, and every half minute meanwhile,
+  // because a hall wifi with no internet behind it still counts as "online".
+  const needsSync = (): boolean => store.unsynced > 0 || store.syncProblem !== null;
+  const onOnline = (): void => {
+    if (!root.isConnected) {
+      window.removeEventListener("online", onOnline);
+      return;
+    }
+    if (needsSync() && !store.diverged) void sync();
+  };
+  window.addEventListener("online", onOnline);
+  const timer = setInterval(() => {
+    if (!root.isConnected) clearInterval(timer);
+    else if (ui.busy === null && needsSync() && !store.diverged) void sync();
+  }, 30_000);
 
   const splitsFor = (
     attendees: PlayerId[],
@@ -144,6 +177,34 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
     if (ui.busy !== null) return el(`<div class="banner">${text(ui.busy)}…</div>`);
     if (ui.error !== null) return el(`<div class="banner bad"><strong>${text(ui.error)}</strong></div>`);
     return null;
+  };
+
+  /** The "not synced yet" strip: shown whenever the phone and GitHub differ. */
+  const syncStrip = (): HTMLElement | null => {
+    const count = store.unsynced;
+    const changes = `${String(count)} change${count === 1 ? "" : "s"}`;
+    if (store.diverged) {
+      const strip = el<HTMLElement>(`<div class="banner unsynced" role="status">
+          <strong>The stored data changed somewhere else while ${changes} waited on this phone.</strong>
+          <div class="actions"></div>
+        </div>`);
+      strip.querySelector(".actions")!.append(
+        button(`<button>Keep this phone's version</button>`, () => void sync("mine")),
+        button(`<button>Use the stored data</button>`, () => void sync("stored")),
+      );
+      return strip;
+    }
+    if (count === 0 && store.syncProblem === null) return null;
+    const headline = count > 0 ? `Not synced yet — ${changes} kept on this phone` : "Offline";
+    const strip = el<HTMLElement>(`<div class="banner unsynced" role="status">
+        <strong>${headline}</strong>
+        ${store.syncProblem !== null ? `<div class="why">${text(store.syncProblem)}</div>` : ""}
+        <div class="actions"></div>
+      </div>`);
+    strip
+      .querySelector(".actions")!
+      .append(button(`<button>${count > 0 ? "Sync now" : "Try again"}</button>`, () => void sync()));
+    return strip;
   };
 
   const header = (session: Session | undefined): HTMLElement => {
@@ -1139,6 +1200,8 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
       );
     }
 
+    const strip = syncStrip();
+    if (strip) screen.prepend(strip);
     const note = banner();
     if (note) screen.prepend(note);
 

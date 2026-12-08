@@ -245,7 +245,7 @@ describe("the invariant", () => {
 });
 
 describe("write failures", () => {
-  it("says nothing was saved, and does not pretend the set exists", async () => {
+  it("keeps the set on the phone and says plainly that it is not synced", async () => {
     const store = await openStore(dbWithPool());
     const root = mount(store);
     await click(root, "Start a session");
@@ -254,8 +254,64 @@ describe("write failures", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ status: 500, ok: false, json: async () => ({}) } as Response));
     await click(root, "Save set");
 
+    // The score typed in is not lost (ADR 0005)…
+    expect(store.snapshot().sessions[0]!.sets).toHaveLength(1);
+    // …and the screen does not pretend it is stored.
+    expect(root.textContent).toContain("Not synced yet — 1 change kept on this phone");
     expect(root.textContent).toContain("Nothing was saved");
-    expect(store.snapshot().sessions[0]!.sets).toHaveLength(0);
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(okJson({ content: { sha: "sha3" } })));
+    await click(root, "Sync now");
+    expect(store.unsynced).toBe(0);
+    expect(root.textContent).not.toContain("Not synced yet");
+  });
+
+  it("sends what is waiting as soon as the browser is back online", async () => {
+    const store = await openStore(dbWithPool());
+    const root = mount(store);
+    await click(root, "Start a session");
+    await click(root, "Make the teams");
+
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+    await click(root, "Save set");
+    expect(root.textContent).toContain("Not synced yet");
+
+    const back = vi.fn().mockResolvedValue(okJson({ content: { sha: "sha3" } }));
+    vi.stubGlobal("fetch", back);
+    window.dispatchEvent(new Event("online"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(back).toHaveBeenCalledTimes(1);
+    expect(store.unsynced).toBe(0);
+    expect(root.textContent).not.toContain("Not synced yet");
+  });
+
+  it("asks which version to keep when the stored data moved on meanwhile", async () => {
+    const store = await openStore(dbWithPool());
+    const root = mount(store);
+    await click(root, "Start a session");
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ status: 500, ok: false, json: async () => ({}) } as Response));
+    await click(root, "Make the teams");
+
+    // Somebody else wrote in between: the flush conflicts and the re-read differs.
+    const elsewhere = dbWithPool();
+    elsewhere.players[0]!.name = "Andrii K.";
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce({ status: 409, ok: false, json: async () => ({}) } as Response)
+        .mockResolvedValueOnce(okJson({ content: base64(JSON.stringify(elsewhere)), sha: "elsewhere" })),
+    );
+    await click(root, "Sync now");
+
+    expect(store.diverged).toBe(true);
+    expect(root.textContent).toContain("changed somewhere else");
+    await click(root, "Use the stored data");
+    expect(store.diverged).toBe(false);
+    expect(store.unsynced).toBe(0);
+    expect(root.textContent).toContain("No session running");
   });
 });
 
