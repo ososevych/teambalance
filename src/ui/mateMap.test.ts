@@ -11,7 +11,7 @@ const subject = { name: "Oleksii S.", setsPlayed: 20 };
 const ladder = (n: number, of = 20): MateMapTie[] =>
   Array.from({ length: n }, (_, i) => {
     const together = of - i;
-    return { id: `p${String(i)}`, name: `Player ${String(i)}`, together, share: together / of };
+    return { id: `p${String(i)}`, name: `Player ${String(i)}`, together, share: together / of, openable: true };
   });
 
 const parse = (svg: string): SVGSVGElement => {
@@ -208,6 +208,7 @@ describe("what the connection map encodes", () => {
       name: ["Denis B.", "Marek", "Mikita L.", "Yura", "Maria Sz.", "Vadim", "Ilya M."][i] as string,
       together,
       share: together / 6,
+      openable: true,
     }));
     const { width: W, height: H } = mateMapFrame(thin.length, 520);
     const svg = parse(renderMateMap(thin, subject, { width: W, height: H, count: thin.length }).svg);
@@ -314,15 +315,42 @@ describe("what the connection map encodes", () => {
   });
 
   it("keeps the full name where it is read out, and only shortens what is drawn", () => {
-    const long = [{ id: "x", name: "Aleksandra Pietrzykowska", together: 5, share: 0.25 }];
+    const long = [{ id: "x", name: "Aleksandra Pietrzykowska", together: 5, share: 0.25, openable: true }];
     const svg = parse(renderMateMap(long, subject, { width: 860, height: 460, count: 1 }).svg);
     expect(svg.querySelector(".mate-name")?.textContent).toBe("Aleksandra P.");
     expect(svg.querySelector(".mate-node title")?.textContent).toContain("Aleksandra Pietrzykowska");
     expect(svg.querySelector(".mate-node")?.getAttribute("aria-label")).toContain("Aleksandra Pietrzykowska");
   });
 
+  it("makes each mate a link to their own profile", () => {
+    const svg = parse(renderMateMap(ladder(6), subject, { width: 480, height: 369, count: 6 }).svg);
+    const nodes = [...svg.querySelectorAll(".mate-node")] as SVGElement[];
+    expect(nodes.map((n) => n.dataset.player)).toEqual(["p0", "p1", "p2", "p3", "p4", "p5"]);
+    for (const node of nodes) {
+      expect(node.classList.contains("openable")).toBe(true);
+      expect(node.getAttribute("role")).toBe("button");
+      expect(node.getAttribute("aria-label")).toMatch(/^Open /);
+    }
+  });
+
+  it("does not link a mate with no profile to open", () => {
+    // A deactivated player still appears — their sets still replay — but the
+    // pool holds no row for them, so the node must not look like a link.
+    const gone = ladder(4).map((t, i) => (i === 2 ? { ...t, openable: false } : t));
+    const svg = parse(renderMateMap(gone, subject, { width: 480, height: 369, count: 4 }).svg);
+    const nodes = [...svg.querySelectorAll(".mate-node")] as SVGElement[];
+    expect(nodes[2]!.dataset.player).toBeUndefined();
+    expect(nodes[2]!.classList.contains("openable")).toBe(false);
+    expect(nodes[2]!.getAttribute("role")).toBe("img");
+    // It still says who they are and how much you played together.
+    expect(nodes[2]!.getAttribute("aria-label")).toContain("Player 2");
+    expect(nodes[2]!.getAttribute("aria-label")).not.toMatch(/^Open /);
+    // The others are unaffected.
+    expect(nodes[0]!.dataset.player).toBe("p0");
+  });
+
   it("escapes a name that could otherwise close a tag", () => {
-    const nasty = [{ id: "x", name: `</text><script>bad()</script>`, together: 5, share: 0.25 }];
+    const nasty = [{ id: "x", name: `</text><script>bad()</script>`, together: 5, share: 0.25, openable: true }];
     const { svg } = renderMateMap(nasty, subject, { width: 860, height: 460, count: 1 });
     expect(svg).not.toContain("<script>");
     expect(svg).toContain("&lt;/text&gt;");
@@ -349,7 +377,7 @@ describe("the figures behind each tie", () => {
   });
 
   it("say “1 set” rather than “1 sets”", () => {
-    const one = [{ id: "x", name: "Solo", together: 1, share: 0.05 }];
+    const one = [{ id: "x", name: "Solo", together: 1, share: 0.05, openable: true }];
     const svg = parse(renderMateMap(one, subject, { width: 860, height: 460, count: 1 }).svg);
     expect(svg.querySelector('[data-detail="0"]')?.textContent?.trim()).toBe("1 set · 5%");
   });

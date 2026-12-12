@@ -10,6 +10,7 @@ import {
   profileHtml,
   sessionsViewHtml,
   sessionViewHtml,
+  wireOpeners,
   type DashboardModel,
   type Row,
   type ViewName,
@@ -68,27 +69,6 @@ const go = (next: Partial<Route>): void => {
   window.scrollTo({ top: 0 });
 };
 
-/** Rows and session cards are both "tap to open", by click or keyboard. */
-function wireOpeners(scope: HTMLElement): void {
-  scope.querySelectorAll<HTMLElement>("[data-player], [data-session], [data-view]").forEach((element) => {
-    const open = (): void => {
-      const { player, session, view } = element.dataset;
-      if (player !== undefined) go({ playerId: player });
-      else if (session !== undefined) go({ sessionId: session });
-      else if (view !== undefined) go({ view: view as ViewName });
-    };
-    element.addEventListener("click", open);
-    if (element.tagName !== "BUTTON") {
-      element.addEventListener("keydown", (event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          open();
-        }
-      });
-    }
-  });
-}
-
 function renderMessage(title: string, detail: string, retry: boolean): void {
   root!.innerHTML = `<div class="pool"><header class="masthead">
       <div class="eyebrow">Sunday volleyball · Kraków</div></header>
@@ -127,7 +107,8 @@ function render(): void {
     root!.innerHTML = ladderViewHtml(model);
   }
 
-  wireOpeners(root!);
+  // After the charts are mounted: their nodes are openers too.
+  wireOpeners(root!, go);
 }
 
 async function boot(): Promise<void> {

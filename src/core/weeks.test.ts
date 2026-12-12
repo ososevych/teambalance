@@ -58,8 +58,42 @@ describe("a player's run of weeks", () => {
   it("has one entry per week played", () => {
     const d = db([session("2026-11-29", [set(25, 20), set(25, 22)])]);
     expect(runFor(d, "a1")).toEqual([
-      { weekStart: "2026-11-23", sets: 2, won: 2, labels: ["Sunday 2026-11-29"] },
+      {
+        weekStart: "2026-11-23",
+        sets: 2,
+        won: 2,
+        labels: ["Sunday 2026-11-29"],
+        sessionIds: ["2026-11-29T09:50:00Z"],
+      },
     ]);
+  });
+
+  it("carries the session behind each week, so a column can link to it", () => {
+    const d = db([session("2026-11-29", [set(25, 20)]), session("2026-12-06", [set(25, 20)])]);
+    expect(runFor(d, "a1").map((w) => w.sessionIds)).toEqual([
+      ["2026-11-29T09:50:00Z"],
+      ["2026-12-06T09:50:00Z"],
+    ]);
+  });
+
+  it("carries both sessions when two fell in one week", () => {
+    // The merged cell must not pretend it came from a single session.
+    const d = db([session("2026-11-28", [set(25, 20)]), session("2026-11-29", [set(25, 20)])]);
+    expect(runFor(d, "a1")[0]!.sessionIds).toEqual([
+      "2026-11-28T09:50:00Z",
+      "2026-11-29T09:50:00Z",
+    ]);
+  });
+
+  it("names no session for a week away, because there is nothing to open", () => {
+    // 29 Nov and 13 Dec sit in the weeks of 23 Nov and 7 Dec, so 30 Nov is the
+    // one week off between them.
+    const d = db([session("2026-11-29", [set(25, 20)]), session("2026-12-13", [set(25, 20)])]);
+    const run = runFor(d, "a1");
+    expect(run.map((w) => w.weekStart)).toEqual(["2026-11-23", "2026-11-30", "2026-12-07"]);
+    const away = run.filter((w) => w.sets === 0);
+    expect(away).toHaveLength(1);
+    expect(away[0]!.sessionIds).toEqual([]);
   });
 
   it("counts wins from the side the player was actually on", () => {

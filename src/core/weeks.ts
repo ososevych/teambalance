@@ -47,6 +47,15 @@ export interface PlayedWeek {
   won: number;
   /** Labels of the sessions this week, for the tooltip. Empty when away. */
   labels: string[];
+  /**
+   * Ids of the sessions this week, in the order they appear in the log, so the
+   * chart can link a column to the session behind it. Empty when away.
+   *
+   * A list rather than one id because two sessions can fall in one week — a
+   * Saturday practice run and the Sunday slot — and a cell that merged them
+   * must not pretend it came from a single session.
+   */
+  sessionIds: string[];
 }
 
 /** When a session happened. Closed sessions carry the time they were closed;
@@ -59,6 +68,7 @@ export function derivePlayedWeeks(db: Db): Map<PlayerId, PlayedWeek[]> {
     sets: number;
     won: number;
     labels: Set<string>;
+    sessionIds: Set<string>;
   }
   const byPlayer = new Map<PlayerId, Map<string, Cell>>();
 
@@ -72,10 +82,13 @@ export function derivePlayedWeeks(db: Db): Map<PlayerId, PlayedWeek[]> {
       ] as const) {
         for (const id of side) {
           const weeks = byPlayer.get(id) ?? new Map<string, Cell>();
-          const cell = weeks.get(week) ?? { sets: 0, won: 0, labels: new Set<string>() };
+          const cell =
+            weeks.get(week) ??
+            { sets: 0, won: 0, labels: new Set<string>(), sessionIds: new Set<string>() };
           cell.sets += 1;
           if (won) cell.won += 1;
           cell.labels.add(session.label);
+          cell.sessionIds.add(session.id);
           weeks.set(week, cell);
           byPlayer.set(id, weeks);
         }
@@ -106,6 +119,7 @@ export function derivePlayedWeeks(db: Db): Map<PlayerId, PlayedWeek[]> {
         sets: cell?.sets ?? 0,
         won: cell?.won ?? 0,
         labels: cell ? [...cell.labels] : [],
+        sessionIds: cell ? [...cell.sessionIds] : [],
       });
     }
     out.set(player.id, run);

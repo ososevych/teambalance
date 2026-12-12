@@ -107,7 +107,24 @@ export function renderWeekChart(run: PlayedWeek[], options: WeekChartOptions): R
       labels += `<text class="axis" x="${one(x + GAP / 2)}" y="${String(H - 6)}">${MONTHS[monthOf(week.weekStart)] as string}</text>`;
     }
 
-    columns += `<rect class="week-hit" data-week="${String(i)}" fill="transparent" x="${one(x)}" y="${String(PAD.top)}" width="${one(col)}" height="${one(plotH)}" tabindex="0" role="button" aria-label="${esc(weekLabel(week))}"><title>${esc(weekLabel(week))}</title></rect>`;
+    /*
+     * A played week opens its session; a week away opens nothing.
+     *
+     * `data-session` is the same hook the ladder rows and session cards use, so
+     * the page's existing opener wires the click and the keyboard for free
+     * rather than this chart growing its own navigation.
+     *
+     * Where two sessions fell in one week the cell merged them, and it links
+     * the first: the alternative is a cell that silently drops one, and a
+     * Saturday practice run alongside the Sunday slot has never happened yet.
+     */
+    const target = week.sessionIds[0];
+    const openable = week.sets > 0 && target !== undefined;
+    columns += `<rect class="week-hit${openable ? " openable" : ""}" data-week="${String(i)}"${
+      openable ? ` data-session="${esc(target)}"` : ""
+    } fill="transparent" x="${one(x)}" y="${String(PAD.top)}" width="${one(col)}" height="${one(plotH)}" tabindex="0" role="${
+      openable ? "button" : "img"
+    }" aria-label="${esc(openable ? `Open ${weekLabel(week)}` : weekLabel(week))}"><title>${esc(weekLabel(week))}</title></rect>`;
   });
 
   return {

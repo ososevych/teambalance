@@ -10,6 +10,8 @@ const week = (weekStart: string, sets: number, won: number, labels: string[] = [
   sets,
   won,
   labels: sets > 0 ? labels : [],
+  // One session id per label, so a merged week carries both.
+  sessionIds: sets > 0 ? labels.map((l) => `${weekStart}:${l}`) : [],
 });
 
 /** `n` consecutive weeks from a Monday, each with the same shape. */
@@ -63,6 +65,35 @@ describe("the week chart", () => {
     expect(hits.map((h) => (h as SVGElement).dataset.week)).toEqual(
       ["0", "1", "2", "3", "4", "5", "6", "7"],
     );
+  });
+
+  it("links a played week to its session", () => {
+    const svg = parse(renderWeekChart([week("2026-11-23", 4, 2)], { width: 400, height: 120 }).svg);
+    const hit = svg.querySelector(".week-hit") as SVGElement;
+    expect(hit.dataset.session).toBe("2026-11-23:Sunday");
+    expect(hit.classList.contains("openable")).toBe(true);
+    expect(hit.getAttribute("role")).toBe("button");
+    expect(hit.getAttribute("aria-label")).toMatch(/^Open /);
+  });
+
+  it("links the first session when two fell in one week", () => {
+    const merged = week("2026-11-23", 4, 2, ["Saturday 28 Nov", "Sunday 29 Nov"]);
+    const svg = parse(renderWeekChart([merged], { width: 400, height: 120 }).svg);
+    expect((svg.querySelector(".week-hit") as SVGElement).dataset.session).toBe(
+      "2026-11-23:Saturday 28 Nov",
+    );
+  });
+
+  it("leaves a week away unlinked, because there is nothing to open", () => {
+    const svg = parse(
+      renderWeekChart([week("2026-11-23", 4, 2), week("2026-11-30", 0, 0)], { width: 400, height: 120 }).svg,
+    );
+    const hits = [...svg.querySelectorAll(".week-hit")] as SVGElement[];
+    expect(hits[1]!.dataset.session).toBeUndefined();
+    expect(hits[1]!.classList.contains("openable")).toBe(false);
+    expect(hits[1]!.getAttribute("role")).toBe("img");
+    // ...but it still reads out as a week away.
+    expect(hits[1]!.getAttribute("aria-label")).toMatch(/^Away/);
   });
 
   it("fills a transparent hit target, because an unfilled SVG rect paints black", () => {
