@@ -20,7 +20,7 @@ import { starString } from "../core/stars.js";
 import type { PlayerId, RatingPoint, Standing } from "../core/types.js";
 import { attendanceOf, derivePlayedWeeks, type PlayedWeek } from "../core/weeks.js";
 import { renderChart, runsOf } from "./chart.js";
-import { renderMateMap, type MateMapTie } from "./mateMap.js";
+import { mateMapFrame, renderMateMap, type MateMapTie } from "./mateMap.js";
 import { renderWeekChart, weekLabel } from "./weekChart.js";
 import type { PublicDb } from "../storage/publicRead.js";
 
@@ -867,12 +867,14 @@ export function mountChart(host: HTMLElement, row: Row): void {
  */
 export function mountMateMap(host: HTMLElement, row: Row): void {
   if (row.mates.length === 0) return;
-  const width = Math.max(300, Math.min(host.clientWidth || 340, 860));
-  const narrow = width < 520;
+  const available = Math.max(240, Math.min(host.clientWidth || 340, 520));
+  // Ten labelled names do not fit a phone, so a narrow card shows six.
+  const count = Math.min(available < 420 ? 6 : MATES_SHOWN, row.mates.length);
+  const { width, height } = mateMapFrame(count, available);
   const { svg } = renderMateMap(
     row.mates,
     { name: row.name, setsPlayed: row.curve.length },
-    { width, height: narrow ? 520 : 460, count: narrow ? 6 : MATES_SHOWN, peers: row.matePeers },
+    { width, height, count, peers: row.matePeers },
   );
   host.innerHTML = svg;
 
