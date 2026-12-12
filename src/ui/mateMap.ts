@@ -62,6 +62,33 @@ export interface RenderedMateMap {
   shown: MateMapTie[];
 }
 
+/**
+ * The frame this many mates actually needs, capped to what is available.
+ *
+ * The layout has an intrinsic size: ten labelled names want about 480x370, and
+ * a frame larger than that is not a fuller picture, only a wider margin —
+ * measured fill drops from 86% at 480 wide to 66% at 736. Three mates in a
+ * frame built for ten used 34% of it. So the caller asks for the size the
+ * content wants rather than handing over whatever the card happens to be, and
+ * the card is left to shrink around it.
+ *
+ * Given the room it wants, 1.3:1 is where the measurements settle: a radial
+ * layout cannot fill a long box, because the corners are unreachable by
+ * construction. Squeezed narrower than that, the frame turns taller in
+ * proportion — when there is no width to spread into, stacking downwards is
+ * the only room left, and holding 1.3:1 on a phone left six 13-character
+ * names with nowhere to go.
+ */
+export function mateMapFrame(count: number, available: number): { width: number; height: number } {
+  // The floor is the subject's own disc and its two lines of text plus one
+  // ring around them. Below that the frame is too small to compose at all,
+  // however few mates there are.
+  const wanted = Math.max(300, 220 + count * 26);
+  const width = Math.min(available, wanted);
+  const ratio = Math.max(0.9, 1.3 * Math.min(1, width / wanted));
+  return { width, height: Math.round(width / ratio) };
+}
+
 const esc = (value: string): string =>
   value.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] as string);
 
@@ -147,7 +174,9 @@ interface Node extends Box {
   /** The name as drawn — abbreviated if the full one is too wide. */
   label: string;
   meta: string;
-  want: number;
+  /** Where strength says this node belongs, before anything is separated. */
+  anchorX: number;
+  anchorY: number;
 }
 
 export function renderMateMap(
@@ -169,10 +198,95 @@ export function renderMateMap(
     };
   }
 
-  const strongest = shown[0]?.share ?? 1;
-  const span = Math.min(W, H) / 2;
-  const inner = span * 0.44;
-  const outer = span * 0.94;
+  /*
+   * Radius spans the range of shares actually present, not the distance from
+   * zero.
+   *
+   * Dividing by the strongest tie looks equivalent and is not. The shares in a
+   * well-mixed pool are all similar — which is the balancer succeeding — and
+   * against the maximum they all come out near 1, so every node lands on the
+   * inner edge in a tight ring with the whole frame empty around it. Measured
+   * across the range, the weakest is always at the rim and the strongest
+   * always at the hole, so the radial range is fully used however compressed
+   * the underlying numbers are.
+   *
+   * When the shares really are identical there is nothing for radius to say,
+   * so they sit together at a settled middle distance rather than being
+   * stretched apart by noise.
+   */
+  const peersOf = options.peers ?? new Map<string, number>();
+  const between = (a: MateMapTie, b: MateMapTie): number => peersOf.get(pairKey(a.id, b.id)) ?? 0;
+
+  const shares = shown.map((tie) => tie.share);
+  const hi = Math.max(...shares);
+  const lo = Math.min(...shares);
+  const FLAT = 0.6;
+  const outwardness = (share: number): number =>
+    hi - lo < 1e-6 ? FLAT : Math.pow((hi - share) / (hi - lo), 0.85);
+
+  /*
+   * Reach is per AXIS, not a single radius.
+   *
+   * A circle sized by `min(W, H)` fits inside the frame and wastes everything
+   * outside it: on an 860x460 card that left 218px of margin on one side and
+   * 245px on the other, using 38% of the area — the map read as a small round
+   * thing adrift in a wide box. Separate horizontal and vertical reach makes a
+   * landscape card spread sideways and a portrait one spread down, so the
+   * shape of the layout follows the shape of the space.
+   *
+   * The consequence to be honest about: equal ties now sit on a common
+   * ELLIPSE rather than a common circle, so two of them can be different
+   * numbers of pixels from the centre. What the geometry encodes is the
+   * fraction of the way out to the rim, which is what the eye reads anyway on
+   * a non-square frame, and the exact figures are a tap away regardless.
+   */
+  const reachX = W / 2 - 4;
+  const reachY = H / 2 - 4;
+
+  /*
+   * Angle comes from WHO PLAYS WITH WHOM; radius comes from strength.
+   *
+   * Splitting the two is what lets the chart say two things at once. The
+   * mates are walked greedily — start at the strongest tie, then repeatedly
+   * take whoever plays most with the last one placed — and that order is laid
+   * out evenly round the circle, so a clique ends up angularly adjacent and
+   * reads as a clump while each member keeps the distance its own tie earned.
+   *
+   * It also fixes the frame. Assigning angles in STRENGTH order ties radius to
+   * direction and draws a spiral: one side bulges while the other tucks in,
+   * 64px of margin against 127px. A clique walk is unrelated to strength, so
+   * the correlation disappears as a side effect.
+   *
+   * With no peer information to walk, there is nothing to cluster by, and the
+   * golden angle is the fallback: successive ranks land nowhere near each
+   * other, which is the standard way to fill an annulus evenly.
+   */
+  const GOLDEN = Math.PI * (3 - Math.sqrt(5));
+
+  const angleOf = (() => {
+    const n = shown.length;
+    if (peersOf.size === 0 || n < 3) {
+      return (i: number): number => i * GOLDEN - Math.PI / 2;
+    }
+    const remaining = shown.map((_, i) => i).slice(1);
+    const walk = [0];
+    while (remaining.length > 0) {
+      const last = shown[walk[walk.length - 1] as number] as MateMapTie;
+      let pick = 0;
+      let strongest = -1;
+      remaining.forEach((candidate, at) => {
+        const w = peersOf.get(pairKey(last.id, (shown[candidate] as MateMapTie).id)) ?? 0;
+        if (w > strongest) {
+          strongest = w;
+          pick = at;
+        }
+      });
+      walk.push(remaining.splice(pick, 1)[0] as number);
+    }
+    /** Where each mate sits in the walk, so angles follow the clustering. */
+    const slot = new Map(walk.map((node, position) => [node, position]));
+    return (i: number): number => ((slot.get(i) ?? i) / n) * Math.PI * 2 - Math.PI / 2;
+  })();
 
   const egoMeta = `${String(subject.setsPlayed)} ${subject.setsPlayed === 1 ? "set" : "sets"}`;
   const ego: Box = {
@@ -184,12 +298,29 @@ export function renderMateMap(
     bot: 62,
   };
 
+  /*
+   * The hole in the middle is sized to what it has to clear — the subject's
+   * disc and its two lines of text — and not to a fraction of the reach.
+   *
+   * As a fraction it inherited the frame's shape, so on a wide card the
+   * nearest mate sat 179px out horizontally to clear a disc 46px wide: a broad
+   * empty ring around the centre that made the whole map look sparse. Measured
+   * against the thing it is avoiding, the hole is as small as it can be and
+   * the ties that matter most sit closest to the person they belong to.
+   */
+  const innerX = ego.halfW + 46;
+  const innerY = ego.bot + 26;
+
   const nodes: Node[] = shown.map((tie, i) => {
-    const t = strongest > 0 ? tie.share / strongest : 0;
+    // 1 at the strongest tie shown, 0 at the weakest: what drives disc size,
+    // link weight and colour step. Radius uses `out`, its complement.
+    const out = outwardness(tie.share);
+    const t = 1 - out;
     const r = 9 + t * 7;
     const meta = `${String(tie.together)} ${tie.together === 1 ? "set" : "sets"} · ${String(Math.round(tie.share * 100))}%`;
-    const angle = (i / shown.length) * Math.PI * 2 - Math.PI / 2;
-    const want = inner + (outer - inner) * Math.pow(1 - t, 0.85);
+    const angle = angleOf(i);
+    const anchorX = cx + Math.cos(angle) * (innerX + (reachX - innerX) * out);
+    const anchorY = cy + Math.sin(angle) * (innerY + (reachY - innerY) * out);
     const label = shortName(tie.name);
     return {
       tie,
@@ -197,15 +328,16 @@ export function renderMateMap(
       r,
       label,
       meta,
-      want,
+      anchorX,
+      anchorY,
       // Sized to the disc and the NAME. The figures are revealed on demand and
       // carry their own plate, so reserving room for them would spread the
       // resting layout out for nothing.
       halfW: Math.max(r, widthOfName(label) / 2) + 6,
       top: r + 4,
       bot: r + 17,
-      x: cx + Math.cos(angle) * want,
-      y: cy + Math.sin(angle) * want,
+      x: anchorX,
+      y: anchorY,
     };
   });
 
@@ -270,19 +402,24 @@ export function renderMateMap(
     return true;
   };
 
-  const peers = options.peers ?? new Map<string, number>();
-  const between = (a: MateMapTie, b: MateMapTie): number => peers.get(pairKey(a.id, b.id)) ?? 0;
 
   // Phase one: soft forces place each node roughly where it belongs.
   for (let step = 0; step < 420; step += 1) {
     for (const p of nodes) {
       let fx = 0;
       let fy = 0;
-      const dx = cx - p.x;
-      const dy = cy - p.y;
-      const dist = Math.hypot(dx, dy) || 1;
-      fx += (dx / dist) * (dist - p.want) * 0.08;
-      fy += (dy / dist) * (dist - p.want) * 0.08;
+      // Toward where strength says it belongs. A pull to a POINT rather than
+      // to a distance from the centre, because the target now lies on an
+      // ellipse and a scalar radius cannot express one.
+      fx += (p.anchorX - p.x) * 0.09;
+      fy += (p.anchorY - p.y) * 0.09;
+
+      // The radial direction here, used to keep the clumping force off it.
+      const rlx = p.x - cx;
+      const rly = p.y - cy;
+      const rl = Math.hypot(rlx, rly) || 1;
+      const ux = rlx / rl;
+      const uy = rly / rl;
       for (const q of nodes) {
         if (q === p) continue;
         const ex = p.x - q.x;
@@ -291,10 +428,27 @@ export function renderMateMap(
         const need = p.halfW + q.halfW;
         fx += (ex / ed) * ((need * need * 0.5) / (ed * ed)) * 2.4;
         fy += (ey / ed) * ((need * need * 0.5) / (ed * ed)) * 2.4;
+        /*
+         * Clique attraction, TANGENTIALLY only.
+         *
+         * Radius carries tie strength and angle carries nothing, so clustering
+         * belongs on the angle: clique members slide round towards each other
+         * and keep the distance their own strength earned. Pulling along the
+         * straight line between them instead drags both inward, and in a pool
+         * with as many inseparable pairs as this one that collapsed the entire
+         * map into a mid-band — the weakest tie sat 0.65 of the way out when
+         * it should have been at the rim, so half the frame went unused and
+         * radius stopped meaning anything.
+         */
         const w = between(p.tie, q.tie);
         if (w > 0) {
-          fx -= (ex / ed) * w * 3.2;
-          fy -= (ey / ed) * w * 3.2;
+          let ax = -(ex / ed);
+          let ay = -(ey / ed);
+          const radial = ax * ux + ay * uy;
+          ax -= radial * ux;
+          ay -= radial * uy;
+          fx += ax * w * 3.2;
+          fy += ay * w * 3.2;
         }
       }
       p.x += fx * 0.1;

@@ -202,7 +202,10 @@ text.end-label { font: 600 12px var(--mono); fill: var(--ink); }
 /* Tie strength is sequential — one hue stepped by opacity, carried on the
    `--tie` property the renderer sets per mark. Deliberately the accent rather
    than the --zone-* ramp, which already means star band on the curve above. */
-.map-card { margin-top: 12px; }
+/* The card hugs the map rather than stretching around it. The layout has an
+   intrinsic size, so a full-width card would only add margin — and margin
+   inside a bordered box reads as the chart being empty. */
+.map-card { margin: 12px auto 0; width: fit-content; max-width: 100%; }
 .map-host { position: relative; }
 svg.mate-map { display: block; max-width: 100%; }
 

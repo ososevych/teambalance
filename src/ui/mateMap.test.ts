@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import { describe, expect, it } from "vitest";
-import { mateNameWidth, renderMateMap, shortName, type MateMapTie } from "./mateMap.js";
+import { mateMapFrame, mateNameWidth, renderMateMap, shortName, type MateMapTie } from "./mateMap.js";
 import { pairKey } from "../core/mates.js";
 
 const subject = { name: "Oleksii S.", setsPlayed: 20 };
@@ -88,15 +88,43 @@ const outOfFrame = (svg: SVGSVGElement, w: number, h: number): string[] =>
     .filter((m) => m.name.x0 < 0 || m.name.x1 > w || m.name.y0 < 0 || m.name.y1 > h)
     .map((m) => m.who);
 
+describe("the frame the map asks for", () => {
+  it("grows with the number of mates, because few nodes cannot fill a big box", () => {
+    expect(mateMapFrame(10, 520).width).toBeGreaterThan(mateMapFrame(3, 520).width);
+  });
+
+  it("never exceeds the room available", () => {
+    for (const available of [240, 300, 340, 420, 520]) {
+      expect(mateMapFrame(10, available).width).toBeLessThanOrEqual(available);
+    }
+  });
+
+  it("stops growing once the layout has the room it needs", () => {
+    // A wider card is not a fuller picture, only a wider margin.
+    expect(mateMapFrame(10, 2000).width).toBe(mateMapFrame(10, 480).width);
+  });
+
+  it("keeps a floor that fits the subject's own disc and labels", () => {
+    expect(mateMapFrame(1, 520).width).toBeGreaterThanOrEqual(300);
+  });
+
+  it("holds the ratio a radial layout can actually fill", () => {
+    const { width, height } = mateMapFrame(10, 520);
+    expect(width / height).toBeCloseTo(1.3, 1);
+  });
+});
+
 describe("the connection map's layout", () => {
   // The whole point of the two-phase solver. Swept across every count the UI
   // can ask for, both frames, and share profiles that cluster differently.
-  for (const [frame, W, H, count] of [
-    ["wide", 860, 460, 10],
-    ["narrow", 340, 520, 6],
-    ["mid", 520, 460, 10],
+  for (const [frame, available, count] of [
+    ["desktop", 520, 10],
+    ["cramped desktop", 420, 10],
+    ["phone", 340, 6],
+    ["narrowest phone", 280, 6],
   ] as const) {
-    describe(`in the ${frame} frame`, () => {
+    const { width: W, height: H } = mateMapFrame(count, available);
+    describe(`in the ${frame} frame (${String(W)}x${String(H)})`, () => {
       it("never overlaps two labels or two discs", () => {
         const svg = parse(renderMateMap(ladder(count), subject, { width: W, height: H, count }).svg);
         expect(collisions(svg)).toEqual([]);
@@ -125,7 +153,7 @@ describe("the connection map's layout", () => {
 
   it("never overlaps at any count from one to ten", () => {
     for (let n = 1; n <= 10; n += 1) {
-      const svg = parse(renderMateMap(ladder(n), subject, { width: 860, height: 460, count: n }).svg);
+      const svg = parse(renderMateMap(ladder(n), subject, { ...mateMapFrame(n, 520), count: n }).svg);
       expect(collisions(svg), `${String(n)} mates`).toEqual([]);
     }
   });
@@ -138,14 +166,66 @@ describe("the connection map's layout", () => {
 });
 
 describe("what the connection map encodes", () => {
-  it("puts the strongest tie nearest the centre", () => {
-    const svg = parse(renderMateMap(ladder(10), subject, { width: 860, height: 460, count: 10 }).svg);
-    const marks = marksOf(svg);
-    const from = (m: Mark): number => Math.hypot(m.disc.x - 430, m.disc.y - 230);
-    // Player 0 holds the strongest tie; it should sit closer in than the weakest.
-    const strongest = marks.find((m) => m.who === "Player 0") as Mark;
-    const weakest = marks.find((m) => m.who === "Player 9") as Mark;
-    expect(from(strongest)).toBeLessThan(from(weakest));
+  /**
+   * How far out a node sits, as a fraction of the reach on its own axis.
+   *
+   * Measured against the ellipse rather than as raw pixels, because the frame
+   * is not square and the layout spreads per axis to fill it: two equal ties
+   * can be different numbers of pixels from the centre while sitting the same
+   * fraction of the way to the rim, which is what the geometry encodes.
+   */
+  const outwardness = (m: Mark, W: number, H: number): number =>
+    Math.hypot((m.disc.x - W / 2) / (W / 2), (m.disc.y - H / 2) / (H / 2));
+
+  it("puts the strongest tie nearest the centre and the weakest at the rim", () => {
+    const [W, H] = [480, 369];
+    const marks = marksOf(parse(renderMateMap(ladder(10), subject, { width: W, height: H, count: 10 }).svg));
+    const ranked = marks.map((m) => outwardness(m, W, H));
+    // Player 0 is the strongest tie and Player 9 the weakest.
+    expect(ranked[0]).toBeLessThan(ranked[9] as number);
+    // And the trend holds overall, not just at the ends.
+    const firstHalf = ranked.slice(0, 5).reduce((s, v) => s + v, 0) / 5;
+    const secondHalf = ranked.slice(5).reduce((s, v) => s + v, 0) / 5;
+    expect(firstHalf).toBeLessThan(secondHalf);
+  });
+
+  it("uses the whole radial range even when every share is similar", () => {
+    // A well-mixed pool: shares bunched between 0.50 and 0.56. Scaled against
+    // the maximum these would all read as ~1 and pile onto the inner edge.
+    const bunched = ladder(10).map((t, i) => ({ ...t, together: 11 - i, share: 0.5 + i * 0.006 }));
+    const [W, H] = [480, 369];
+    const marks = marksOf(parse(renderMateMap(bunched, subject, { width: W, height: H, count: 10 }).svg));
+    const spread = marks.map((m) => outwardness(m, W, H));
+    expect(Math.max(...spread) - Math.min(...spread)).toBeGreaterThan(0.3);
+  });
+
+  it("spreads mates who share only a handful of distinct counts", () => {
+    // What one session looks like: seven mates but only three distinct shares,
+    // so the nodes land on three rings. They must still reach the rim and
+    // still not collide.
+    const thin: MateMapTie[] = [6, 6, 6, 2, 2, 2, 2].map((together, i) => ({
+      id: `p${String(i)}`,
+      name: ["Denis B.", "Marek", "Mikita L.", "Yura", "Maria Sz.", "Vadim", "Ilya M."][i] as string,
+      together,
+      share: together / 6,
+    }));
+    const { width: W, height: H } = mateMapFrame(thin.length, 520);
+    const svg = parse(renderMateMap(thin, subject, { width: W, height: H, count: thin.length }).svg);
+    expect(collisions(svg)).toEqual([]);
+    expect(outOfFrame(svg, W, H)).toEqual([]);
+    const spread = marksOf(svg).map((m) => outwardness(m, W, H));
+    expect(Math.max(...spread)).toBeGreaterThan(0.8);
+  });
+
+  it("settles identical ties at one middle distance rather than stretching them apart", () => {
+    // Nothing for radius to say, so it should not invent a difference.
+    const flat = ladder(8).map((t) => ({ ...t, together: 6, share: 0.55 }));
+    const [W, H] = [480, 369];
+    const marks = marksOf(parse(renderMateMap(flat, subject, { width: W, height: H, count: 8 }).svg));
+    const spread = marks.map((m) => outwardness(m, W, H));
+    expect(Math.max(...spread) - Math.min(...spread)).toBeLessThan(0.45);
+    // ...and not hugging the subject either.
+    expect(Math.min(...spread)).toBeGreaterThan(0.3);
   });
 
   it("draws a bigger disc and a heavier link for a stronger tie", () => {
