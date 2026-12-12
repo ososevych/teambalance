@@ -4,7 +4,14 @@ import { effectiveStrength, expectedScore, mean, missingPlayers, onCourt } from 
 import { starString } from "../core/stars.js";
 import type { Db, Player, PlayerId, Session, Standings } from "../core/types.js";
 import { replay } from "../core/replay.js";
-import { expectedPlayers, fetchRegistration, getSheetLink, matchNames, setSheetLink } from "../registration/sheet.js";
+import {
+  expectedPlayers,
+  fetchRegistration,
+  getSheetLink,
+  matchNames,
+  planSignUps,
+  setSheetLink,
+} from "../registration/sheet.js";
 import type { Avatars } from "../storage/github.js";
 import { runConflictCheck, runWriteCheck, type CheckResult } from "../storage/selfcheck.js";
 import type { CommitOutcome, Store } from "../storage/store.js";
@@ -12,6 +19,8 @@ import { avatarHtml } from "./avatar.js";
 import { button, el, text } from "./dom.js";
 import {
   addPlayers,
+  admitSignUps,
+  NEW_PLAYER_STARS,
   parseRoster,
   removePlayer,
   renamePlayer,
@@ -69,8 +78,20 @@ interface UiState {
   /** The Registration link as typed; saved to this browser on a good import. */
   sheetLink: string;
   /** What the last Registration import did, shown on the attendance screen. */
-  importNote: string | null;
+  importNote: ImportNote | null;
 }
+
+/** What an import did, a line each; `ask` lines need the organizer's eye. */
+interface ImportNote {
+  lines: string[];
+  ask: string[];
+}
+
+/** "Label: A, B." without doubling the full stop after "Ola W.". */
+const listed = (label: string, names: string[]): string => {
+  const list = names.join(", ");
+  return `${label}: ${list}${list.endsWith(".") ? "" : "."}`;
+};
 
 export interface MountOptions {
   root: HTMLElement;
@@ -86,7 +107,7 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
     view: "session",
     confirmDelete: null,
     editing: null,
-    pasteStars: 3,
+    pasteStars: NEW_PLAYER_STARS,
     pasteText: "",
     query: "",
     draft: { a: 25, b: 20 },
@@ -299,7 +320,7 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
         render();
         // With the Registration link already saved in this browser, tick who
         // signed up straight away — no extra tap on a Sunday.
-        if (getSheetLink() !== null) void importRegistration(db);
+        if (getSheetLink() !== null) void importRegistration();
       }),
     );
     pad.append(
@@ -371,11 +392,18 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
 
   /**
    * Pre-tick attendance from the Registration (the booking sheet): the first
-   * fourteen play — booked places, then reserves moving up. Nobody is ever
-   * added to the pool from here; unknown names are reported. Runs by itself
+   * fourteen play — booked places, then reserves moving up. Runs by itself
    * when a session is started and the link is saved; the button re-reads.
+   *
+   * Everyone in the first fourteen gets ticked, so nobody silently takes a
+   * place from the next reserve: a newcomer is added to the pool at the
+   * default starting level, and an inactive player is made active again. Until
+   * 2026-12-08 nobody was ever added from here; the organizer asked for this
+   * to be fully automatic (ADR 0006). The pool change goes through `commit`,
+   * like a manual add, and is idempotent, so a re-read adds nobody twice.
    */
-  const importRegistration = async (db: Db): Promise<void> => {
+  const importRegistration = async (): Promise<void> => {
+    if (ui.busy !== null) return;
     ui.busy = "Reading the registration";
     ui.error = null;
     render();
@@ -383,28 +411,59 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
       const registration = await fetchRegistration(ui.sheetLink);
       setSheetLink(ui.sheetLink);
       const { playing, waiting } = expectedPlayers(registration);
-      const known = matchNames(playing, db.players);
       const movedUp = playing.filter((name) => registration.reserves.includes(name));
       // The session may have been cancelled while the sheet was loading.
-      if (ui.picking !== null) {
-        ui.picking = new Set(known.ids);
-        ui.importNote = [
-          `Ticked ${String(known.ids.length)} who signed up.`,
-          movedUp.length > 0 ? `Moved up from reserve: ${movedUp.join(", ")}.` : "",
-          waiting.length > 0 ? `Still on reserve: ${waiting.join(", ")}.` : "",
-          known.unknown.length > 0 ? `Not in the pool: ${known.unknown.join(", ")}.` : "",
-        ]
-          .filter((part) => part !== "")
-          .join(" ");
+      if (ui.picking === null) return;
+
+      const plan = planSignUps(playing, store.snapshot().players);
+      if (plan.newcomers.length > 0 || plan.returning.length > 0) {
+        const changes = [
+          ...plan.newcomers.map((n) => `add ${n.name}`),
+          ...plan.returning.map((p) => `reactivate ${p.name}`),
+        ];
+        ui.busy = null;
+        await commit(
+          "Adding who signed up",
+          admitSignUps(playing, NEW_PLAYER_STARS),
+          `Registration: ${changes.join(", ")}`,
+        );
+        ui.busy = "Reading the registration";
+        if (ui.picking === null) return;
       }
+
+      const pool = store.snapshot().players;
+      const known = matchNames(playing, pool);
+      const added = plan.newcomers.filter((n) => !known.unknown.includes(n.name));
+      const plain = added.filter((n) => n.lookalike === null).map((n) => n.name);
+      ui.picking = new Set(known.ids);
+      const level = "★".repeat(NEW_PLAYER_STARS);
+      ui.importNote = {
+        lines: [
+          `Ticked ${String(known.ids.length)} who signed up.`,
+          plain.length > 0 ? `New in the pool: ${plain.join(", ")} (${level}, change in Manage players).` : "",
+          plan.returning.length > 0 ? listed("Active again", plan.returning.map((p) => p.name)) : "",
+          movedUp.length > 0 ? listed("Moved up from reserve", movedUp) : "",
+          waiting.length > 0 ? listed("Still on reserve", waiting) : "",
+        ].filter((line) => line !== ""),
+        ask: [
+          ...added
+            .filter((n) => n.lookalike !== null)
+            .map(
+              (n) =>
+                `New: ${n.name} (${level}) — same person as ${n.lookalike ?? ""}? Rename or delete in Manage players.`,
+            ),
+          ...(known.unknown.length > 0 ? [listed("Could not add to the pool", known.unknown)] : []),
+        ],
+      };
     } catch (error) {
       ui.error = error instanceof Error ? error.message : "Could not read the registration.";
+    } finally {
+      ui.busy = null;
+      render();
     }
-    ui.busy = null;
-    render();
   };
 
-  const registrationImport = (db: Db): HTMLElement => {
+  const registrationImport = (): HTMLElement => {
     const box = el<HTMLElement>(`<div class="import"></div>`);
     const input = el<HTMLInputElement>(
       `<input type="url" inputmode="url" placeholder="Registration sheet link" aria-label="Registration sheet link" />`,
@@ -416,10 +475,15 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
     box.append(
       input,
       button(`<button>Tick who signed up</button>`, () => {
-        void importRegistration(db);
+        void importRegistration();
       }),
     );
-    if (ui.importNote !== null) box.append(el(`<div class="muted">${text(ui.importNote)}</div>`));
+    if (ui.importNote !== null) {
+      const note = el<HTMLElement>(`<div class="muted"></div>`);
+      for (const line of ui.importNote.lines) note.append(el(`<div>${text(line)}</div>`));
+      for (const line of ui.importNote.ask) note.append(el(`<div class="ask"><strong>${text(line)}</strong></div>`));
+      box.append(note);
+    }
     return box;
   };
 
@@ -436,7 +500,7 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
     pad.append(
       el(`<div><h1>Who turned up?</h1>
           <div class="muted" style="font-size:var(--step--1)">Set this once now. Late arrivals go in from the Pool tab.</div></div>`),
-      registrationImport(db),
+      registrationImport(),
       searchField(),
       el(`<div class="eyebrow">${String(here)} here · ${
         here % 2 === 0 ? "even sides" : "odd, so one side plays a player down"

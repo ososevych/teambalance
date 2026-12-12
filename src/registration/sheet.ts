@@ -3,8 +3,12 @@
  * attendance starts from who signed up instead of from the whole pool.
  *
  * The Registration owns who is *expected*; the app still owns who actually
- * turned up (GLOSSARY.md). So nothing here writes anything: an import only
- * pre-ticks the attendance screen, and the organizer confirms it as before.
+ * turned up (GLOSSARY.md). Nothing in this module writes: it reads the sheet
+ * and works out what an import means for the pool (`planSignUps`). The
+ * attendance screen then applies that plan through the ordinary commit path —
+ * since 2026-12-08 that includes adding newcomers and reactivating returning
+ * players (ADR 0006) — and pre-ticks who signed up for the organizer to
+ * confirm as before.
  *
  * WHY THE LINK IS NOT IN THIS REPO. The sheet also carries the organizer's
  * bank details, per-player balances and pilkanahali.pl access tokens. This repo
@@ -25,6 +29,7 @@
  *    "Player" header in column B, and a reserve is a named row with no place.
  */
 
+import { lookalikeOf, nameKey, playerNamed } from "../core/names.js";
 import type { Player, PlayerId } from "../core/types.js";
 
 const STORAGE_KEY = "teambalance.registrationSheet";
@@ -102,9 +107,6 @@ export function nextRegistration(rows: Row[]): Registration | null {
   return { booked, reserves };
 }
 
-const normalise = (name: string): string =>
-  name.normalize("NFC").trim().replace(/\s+/g, " ").toLocaleLowerCase();
-
 export interface Matched {
   ids: PlayerId[];
   /** Names with no player in the pool: new faces, or spelled differently. */
@@ -127,24 +129,65 @@ export interface Expected {
 /**
  * Apply the group's rule: the first fourteen on the Registration play. Booked
  * places come first in place order; if fewer than fourteen are booked, the
- * reserves move up in their own order until the session is full.
+ * reserves move up in their own order until the session is full. Someone
+ * signed up twice holds one place, so the next reserve still moves up.
  */
 export function expectedPlayers({ booked, reserves }: Registration, max = MAX_ATTENDEES): Expected {
-  const queue = [...booked, ...reserves];
+  const seen = new Set<string>();
+  const queue = [...booked, ...reserves].filter((name) => {
+    const key = nameKey(name);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
   return { playing: queue.slice(0, max), waiting: queue.slice(max) };
 }
 
-/** Map sheet names onto pool players, forgiving spacing and case only. */
+/** Map sheet names onto pool players, forgiving spacing, case and diacritics. */
 export function matchNames(names: string[], players: Player[]): Matched {
-  const byName = new Map(players.map((p) => [normalise(p.name), p.id]));
   const ids: PlayerId[] = [];
   const unknown: string[] = [];
   for (const name of names) {
-    const id = byName.get(normalise(name));
+    const id = playerNamed(players, name)?.id;
     if (id === undefined) unknown.push(name);
     else if (!ids.includes(id)) ids.push(id);
   }
   return { ids, unknown };
+}
+
+export interface Newcomer {
+  /** As written on the sheet; it becomes the player's name. */
+  name: string;
+  /** A pool player this might be the same person as, to ask about. */
+  lookalike: string | null;
+}
+
+export interface SignUpPlan {
+  /** Inactive players who signed up again, to be made active. */
+  returning: Player[];
+  /** Names with no player in the pool, to be added. */
+  newcomers: Newcomer[];
+}
+
+/**
+ * What the pool needs so that every expected name can be ticked: returning
+ * players reactivated, newcomers added. A newcomer whose name is close to a
+ * pool player's is still added — guessing a merge could tick the wrong person
+ * — but carries that player's name so the organizer is asked about it.
+ */
+export function planSignUps(names: string[], players: Player[]): SignUpPlan {
+  const { unknown } = matchNames(names, players);
+  const returning: Player[] = [];
+  for (const name of names) {
+    const player = playerNamed(players, name);
+    if (player && !player.active && !returning.includes(player)) returning.push(player);
+  }
+  // Someone signed up for the same session is a different person, however
+  // alike the names, so only the rest of the pool is a candidate.
+  const signedUp = new Set(matchNames(names, players).ids);
+  const others = players.filter((p) => !signedUp.has(p.id)).map((p) => p.name);
+  const newcomers = unknown.map((name) => ({ name, lookalike: lookalikeOf(name, others) }));
+  return { returning, newcomers };
 }
 
 /** Fetch and parse the next Sunday from the Registration. */

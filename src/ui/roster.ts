@@ -1,4 +1,5 @@
 import { SEED_BY_STARS } from "../core/constants.js";
+import { nameKey, playerNamed } from "../core/names.js";
 import { bandOf } from "../core/stars.js";
 import type { Db, Player, PlayerId } from "../core/types.js";
 
@@ -29,7 +30,8 @@ const NOT_A_NAME =
   /^(?:place|player|players|pay\s*by|price(?:\s+for\s+the\s+game)?|total|date|reserve\s*\d*|multisport|cash|blik|cash\s*\/\s*blik|rent(?:\s*\/\s*game)?)$/i;
 
 const normalise = (name: string): string => name.replace(/\s+/g, " ").trim();
-const compare = (name: string): string => normalise(name).toLocaleLowerCase();
+/** Pasted names are matched like sheet names: case, spacing and diacritics ignored. */
+const compare = nameKey;
 
 const URL_LIKE = /https?:\/\/|www\.|\.(?:com|pl|org|net)\b/i;
 
@@ -143,6 +145,13 @@ export const seedForStars = (stars: number): number =>
 /** The starting stars a player was seeded at. */
 export const seedStarsOf = (player: Player): number => bandOf(player.seedRating);
 
+/**
+ * The starting level a newcomer gets when nobody has said otherwise: the
+ * paste screen's preselected stars, which is also the middle band, so the
+ * first few sets move them fastest towards where they belong (#9).
+ */
+export const NEW_PLAYER_STARS = 3;
+
 export const addPlayers =
   (names: string[], stars: number) =>
   (draft: Db): void => {
@@ -210,5 +219,23 @@ export const removePlayer =
     draft.players = draft.players.filter((p) => p.id !== id);
     for (const session of draft.sessions) {
       session.attendees = session.attendees.filter((playerId) => playerId !== id);
+    }
+  };
+
+/**
+ * Make every signed-up name a ticked-able active player: add the ones the pool
+ * does not know, at `stars`, and reactivate the ones marked inactive.
+ *
+ * Matching happens against the draft, not against what the screen saw, so the
+ * mutation is idempotent: re-reading the sheet, or replaying it on a fresher
+ * document after a conflict, never adds anyone twice.
+ */
+export const admitSignUps =
+  (names: string[], stars: number = NEW_PLAYER_STARS) =>
+  (draft: Db): void => {
+    for (const name of names) {
+      const player = playerNamed(draft.players, name);
+      if (player === undefined) addPlayers([name], stars)(draft);
+      else if (!player.active) player.active = true;
     }
   };

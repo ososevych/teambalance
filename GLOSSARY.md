@@ -32,7 +32,7 @@ One booked slot of play — in practice a Sunday 11:00–13:00 court booking. Ca
 _Avoid_: event, game night, evening, meetup
 
 **Registration**:
-The organizer's booking sheet, where players sign up for a slot and are listed as places 1–12 plus reserves. It owns who is *expected*; the app owns who actually turned up. Payment and MultiSport status live there and are deliberately not modelled here.
+The organizer's booking sheet, where players sign up for a slot and are listed as places 1–12 plus reserves. It owns who is *expected*; the app owns who actually turned up. Payment and MultiSport status live there and are deliberately not modelled here. Reading it adds newcomers to the pool and reactivates returning players (ADR 0006).
 _Avoid_: signup sheet, attendance list
 
 **Lineup**:

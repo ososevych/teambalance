@@ -1,0 +1,13 @@
+# The Registration adds newcomers to the pool
+
+When the attendance screen reads the Registration, every name among the first fourteen is ticked. A name the pool does not know is added as a new active player at the default starting level of three stars (`NEW_PLAYER_STARS`, the paste screen's preselected level). An inactive player who signed up is made active again. This reverses the rule that the import shipped with (#52, `src/ui/app.ts`): *nobody is ever added to the pool from here; unknown names are reported*.
+
+The organizer asked for this on 2026-12-08. The old rule had a real cost beyond the extra tap. An unknown name still held one of the fourteen places, because the places are counted before names are matched, so it was never ticked and the next reserve was never moved up either. Thirteen got ticked, and the fifteenth person on the sheet was left out until the organizer noticed and added the newcomer by hand. A newcomer's first Sunday is exactly when that happens.
+
+## Consequences
+
+- **Matching ignores diacritics as well as case and spacing.** "Paweł", "Pawel" and "pawel " are one person (`src/core/names.ts`). Without this, a name typed on a phone without a Polish keyboard would now add a duplicate player rather than just being reported. The paste screen uses the same key, so the two ways in agree about who is already in the pool.
+- **Nothing looser is ever matched automatically.** Same first name, a short form or a typo could be two real people, and guessing a merge would tick the wrong person and credit them with sets. Such a name is still added, but the notice asks about it: *New: Pawel K. (★★★) — same person as Paweł Kowalski? Rename or delete in Manage players.* The flag is raised for the same first word or an edit distance of two or less, and never for a pool player who signed up for the same session, as they are plainly two people.
+- **It goes through the same write as a manual add.** One `commit`, with a message listing who was added or reactivated, so it lands in the data repo's history like any other change and is kept on the phone when GitHub cannot be reached (ADR 0005). The mutation matches against the document it is applied to, so re-reading the sheet, or replaying the write after a conflict, adds nobody twice.
+- **A name signed up twice holds one place.** Duplicates are dropped, by the same key, before the first fourteen are counted, so a double sign-up no longer keeps the next reserve out.
+- **A wrong newcomer costs a delete.** A player who has not played any set can be deleted in Manage players. Once the session with them in it is played, a mistaken duplicate has to be kept and deactivated, since merging two players' sets is not supported.
