@@ -227,9 +227,14 @@ svg.mate-map { display: block; max-width: 100%; }
 .mate-peer { stroke: var(--accent); opacity: 0.28; }
 
 .mate-node {
-  cursor: pointer; opacity: 0;
+  cursor: default; opacity: 0;
   animation: mate-pop 0.4s ease-out forwards; animation-delay: var(--d);
 }
+/* Only a mate with a profile to open looks like a link. A deactivated player
+   still appears — their sets still replay — but leads nowhere. */
+.mate-node.openable { cursor: pointer; }
+.mate-node.openable:hover text.mate-name,
+.mate-node.openable:focus-visible text.mate-name { text-decoration: underline; }
 @keyframes mate-pop { to { opacity: 1; } }
 .mate-disc { fill: var(--accent); fill-opacity: var(--tie); stroke: var(--surface-2); stroke-width: 1.5; }
 text.mate-name { font-family: var(--sans); font-weight: 600; fill: var(--ink); }
@@ -272,7 +277,10 @@ svg.week-chart { display: block; }
 .week-set.lost { fill: url(#week-hatch); stroke: color-mix(in srgb, var(--curve) 40%, transparent); stroke-width: 1; }
 #week-hatch line { stroke: var(--curve); }
 .week-away { fill: var(--surface-3); }
-.week-hit { cursor: pointer; }
+/* A week away has no session to open, so it is readable but not clickable. */
+.week-hit { cursor: default; }
+.week-hit.openable { cursor: pointer; }
+.week-hit.openable:hover { fill: color-mix(in srgb, var(--accent) 10%, transparent); }
 
 .badges { display: flex; flex-wrap: wrap; gap: 6px; }
 .badge {

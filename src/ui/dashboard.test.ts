@@ -13,6 +13,8 @@ import {
   profileHtml,
   sessionsViewHtml,
   sessionViewHtml,
+  wireOpeners,
+  type OpenTarget,
 } from "./dashboard.js";
 import {
   DEMOLITION_MARGIN,
@@ -662,5 +664,163 @@ describe("week by week, on the profile", () => {
     expect(row.weeks).toEqual([]);
     document.body.innerHTML = profileHtml(row);
     expect((document.body.textContent ?? "")).toContain("first week starts at the first set played");
+  });
+});
+
+describe("opening things from the profile's charts", () => {
+  const m = model(db([set(25, 20), set(25, 12), set(18, 25)]));
+  const row = m.rows.find((r) => r.id === "a1")!;
+
+  it("makes every mate on the map a link to their profile", () => {
+    document.body.innerHTML = profileHtml(row);
+    const host = document.querySelector("[data-mate-map]") as HTMLElement;
+    mountMateMap(host, row);
+    const ids = [...host.querySelectorAll(".mate-node")].map((n) => (n as SVGElement).dataset.player);
+    // a1's five team-mates, and nobody from the other side.
+    expect(ids).toEqual(["a2", "a3", "a4", "a5", "a6"]);
+  });
+
+  it("does not offer a deactivated mate, who has no row to open", () => {
+    const d = db([set(25, 20)]);
+    d.players[1]!.active = false; // a2
+    const deactivated = model(d).rows.find((r) => r.id === "a1")!;
+    document.body.innerHTML = profileHtml(deactivated);
+    const host = document.querySelector("[data-mate-map]") as HTMLElement;
+    mountMateMap(host, deactivated);
+    const nodes = [...host.querySelectorAll(".mate-node")] as SVGElement[];
+    const a2 = nodes.find((n) => (n.querySelector(".mate-name")?.textContent ?? "") === "Player A2");
+    expect(a2, "a2 is still drawn, because the sets still replay").toBeDefined();
+    expect(a2!.dataset.player).toBeUndefined();
+    expect(nodes.filter((n) => n.dataset.player !== undefined)).toHaveLength(4);
+  });
+
+  it("links each played week to its session", () => {
+    document.body.innerHTML = profileHtml(row);
+    const host = document.querySelector("[data-week-chart]") as HTMLElement;
+    mountWeekChart(host, row);
+    const hits = [...host.querySelectorAll(".week-hit")] as SVGElement[];
+    expect(hits).toHaveLength(1);
+    expect(hits[0]!.dataset.session).toBe("2026-11-29");
+    // And the session it names really is in the model, so the link resolves.
+    expect(m.sessions.map((s) => s.id)).toContain(hits[0]!.dataset.session);
+  });
+
+  it("reaches both charts with the page's own opener, which is wired after mounting", () => {
+    // The charts are SVG built after profileHtml, so this is the part that
+    // silently breaks if the opener runs too early or skips non-HTML elements.
+    document.body.innerHTML = profileHtml(row);
+    const scope = document.body;
+    mountMateMap(scope.querySelector("[data-mate-map]") as HTMLElement, row);
+    mountWeekChart(scope.querySelector("[data-week-chart]") as HTMLElement, row);
+    const openable = scope.querySelectorAll("[data-player], [data-session]");
+    expect(openable.length).toBeGreaterThanOrEqual(6);
+    for (const element of openable) {
+      expect(element.getAttribute("tabindex"), element.tagName).toBe("0");
+      expect(element.getAttribute("role")).toBe("button");
+    }
+  });
+});
+
+describe("the opener, driven rather than inspected", () => {
+  const m = model(db([set(25, 20), set(25, 12), set(18, 25)]));
+  const row = m.rows.find((r) => r.id === "a1")!;
+
+  /** Mount a profile exactly as the page does: HTML, charts, then openers. */
+  const openProfile = () => {
+    const opened: Array<Record<string, string | undefined>> = [];
+    document.body.innerHTML = profileHtml(row);
+    mountMateMap(document.querySelector("[data-mate-map]") as HTMLElement, row);
+    mountWeekChart(document.querySelector("[data-week-chart]") as HTMLElement, row);
+    wireOpeners(document.body, (target) => opened.push({ ...target } as Record<string, string | undefined>));
+    return opened;
+  };
+
+  const mouseClick = (element: Element): void => {
+    element.dispatchEvent(new window.PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
+    element.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  };
+  const tap = (element: Element): void => {
+    element.dispatchEvent(new window.PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+    element.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  };
+
+  it("opens a mate's profile on a mouse click", () => {
+    const opened = openProfile();
+    const node = document.querySelectorAll(".mate-node")[0] as SVGElement;
+    mouseClick(node);
+    expect(opened).toEqual([{ playerId: node.dataset.player }]);
+  });
+
+  it("opens the session behind a week on a mouse click", () => {
+    const opened = openProfile();
+    mouseClick(document.querySelector(".week-hit") as SVGElement);
+    expect(opened).toEqual([{ sessionId: "2026-11-29" }]);
+  });
+
+  it("opens a mate from the keyboard", () => {
+    const opened = openProfile();
+    const node = document.querySelectorAll(".mate-node")[1] as SVGElement;
+    node.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(opened).toEqual([{ playerId: node.dataset.player }]);
+  });
+
+  it("opens a week from the keyboard", () => {
+    const opened = openProfile();
+    const hit = document.querySelector(".week-hit") as SVGElement;
+    hit.dispatchEvent(new window.KeyboardEvent("keydown", { key: " ", bubbles: true }));
+    expect(opened).toEqual([{ sessionId: "2026-11-29" }]);
+  });
+
+  it("shows the figures on the first tap and opens on the second", () => {
+    // Touch has no hover, so the first tap stands in for one.
+    const opened = openProfile();
+    const node = document.querySelectorAll(".mate-node")[0] as SVGElement;
+    tap(node);
+    expect(opened, "the first tap must not navigate").toEqual([]);
+    expect(document.querySelectorAll(".mate-detail.on")).toHaveLength(1);
+    tap(node);
+    expect(opened).toEqual([{ playerId: node.dataset.player }]);
+  });
+
+  it("disarms when the next tap lands on a different mate", () => {
+    const opened = openProfile();
+    const nodes = document.querySelectorAll(".mate-node");
+    tap(nodes[0] as SVGElement);
+    tap(nodes[1] as SVGElement);
+    expect(opened, "tapping a different mate reveals it rather than opening it").toEqual([]);
+    expect((document.querySelector(".mate-detail.on") as SVGElement).dataset.detail).toBe("1");
+  });
+
+  it("disarms when a tap lands on empty space, so a stray tap never navigates", () => {
+    const opened = openProfile();
+    const node = document.querySelectorAll(".mate-node")[0] as SVGElement;
+    tap(node);
+    tap(document.querySelector(".mate-map") as SVGElement);
+    expect(document.querySelectorAll(".mate-detail.on")).toHaveLength(0);
+    tap(node);
+    expect(opened, "arming was cleared, so this tap only reveals").toEqual([]);
+  });
+
+  it("does not navigate from a mate with no profile", () => {
+    const d = db([set(25, 20)]);
+    d.players[1]!.active = false;
+    const deactivated = model(d).rows.find((r) => r.id === "a1")!;
+    const opened: OpenTarget[] = [];
+    document.body.innerHTML = profileHtml(deactivated);
+    const host = document.querySelector("[data-mate-map]") as HTMLElement;
+    mountMateMap(host, deactivated);
+    wireOpeners(document.body, (target) => opened.push(target));
+    const nodes = [...host.querySelectorAll(".mate-node")] as SVGElement[];
+    const gone = nodes.find((n) => n.querySelector(".mate-name")?.textContent === "Player A2")!;
+    mouseClick(gone);
+    expect(opened).toEqual([]);
+  });
+
+  it("still opens a ladder row, which was working before any of this", () => {
+    const opened: OpenTarget[] = [];
+    document.body.innerHTML = ladderViewHtml(m);
+    wireOpeners(document.body, (target) => opened.push(target));
+    mouseClick(document.querySelector("tr.row") as HTMLElement);
+    expect(opened).toEqual([{ playerId: m.rows[0]!.id }]);
   });
 });

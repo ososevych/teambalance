@@ -34,6 +34,14 @@ import { pairKey, type MateTie } from "../core/mates.js";
 
 export interface MateMapTie extends MateTie {
   name: string;
+  /**
+   * Whether this mate has a profile to open.
+   *
+   * A deactivated player still appears on the map — their past sets keep
+   * replaying, so they really were your mate — but the pool holds no row for
+   * them, so their node must not pretend to be a link that goes nowhere.
+   */
+  openable: boolean;
 }
 
 export interface MateMapSubject {
@@ -506,8 +514,14 @@ export function renderMateMap(
   const discs = nodes
     .map(
       (p, i) =>
-        `<g class="mate-node" data-mate="${String(i)}" tabindex="0" role="button"
-           aria-label="${esc(`${p.tie.name}, ${p.meta} of your sets together`)}"
+        `<g class="mate-node${p.tie.openable ? " openable" : ""}" data-mate="${String(i)}"${
+          p.tie.openable ? ` data-player="${esc(p.tie.id)}"` : ""
+        } tabindex="0" role="${p.tie.openable ? "button" : "img"}"
+           aria-label="${esc(
+             p.tie.openable
+               ? `Open ${p.tie.name} — ${p.meta} of your sets together`
+               : `${p.tie.name}, ${p.meta} of your sets together`,
+           )}"
            style="--d:${(i * 0.06 + 0.25).toFixed(2)}s">
           <title>${esc(`${p.tie.name} — ${p.meta}`)}</title>
           <circle class="mate-disc" cx="${one(p.x)}" cy="${one(p.y)}" r="${one(p.r)}" style="--tie:${(STEPS[stepOf(p.t)] as number).toFixed(2)}"/>

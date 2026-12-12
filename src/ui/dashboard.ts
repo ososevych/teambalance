@@ -187,6 +187,9 @@ export function buildModel(loaded: PublicDb): DashboardModel {
   // profile — a profile is opened far more often than the data changes.
   const ties = mateCounts(db);
   const playedWeeks = derivePlayedWeeks(db);
+  // Whose profile the pool actually holds. A deactivated mate still shows on
+  // the map but cannot be opened, because there is no row to open.
+  const openable = new Set(db.players.filter((player) => player.active).map((player) => player.id));
 
   const rows: Row[] = db.players
     .filter((player) => player.active)
@@ -194,7 +197,11 @@ export function buildModel(loaded: PublicDb): DashboardModel {
       const curve = histories.get(player.id) ?? [];
       const mates = tiesFor(ties, player.id, curve.length)
         .slice(0, MATES_SHOWN)
-        .map((tie) => ({ ...tie, name: nameOf.get(tie.id) ?? tie.id }));
+        .map((tie) => ({
+          ...tie,
+          name: nameOf.get(tie.id) ?? tie.id,
+          openable: openable.has(tie.id),
+        }));
       return {
         id: player.id,
         name: player.name,
@@ -447,7 +454,7 @@ function mateMapHtml(row: Row): string {
       strongest.name,
     )}, ${String(strongest.together)} of your ${String(row.curve.length)} sets. Distance compares
     your own mates against each other, so an even ring means a well-mixed pool.
-    Tap anyone for their figures.</p>`;
+    Tap anyone to see their figures, then again to open them.</p>`;
 }
 
 /**
@@ -464,7 +471,8 @@ function weekChartHtml(row: Row): string {
   const { turnedUp, weeks } = attendanceOf(row.weeks);
   return `<div class="card week-card"><div class="week-host" data-week-chart></div></div>
     <p class="foot">One column per week, one block per set — solid for a set won, hatched for one
-    lost. Turned up ${String(turnedUp)} of the last ${String(weeks)} ${weeks === 1 ? "week" : "weeks"}.</p>`;
+    lost. Turned up ${String(turnedUp)} of the last ${String(weeks)} ${weeks === 1 ? "week" : "weeks"}.
+    Tap a week for that session.</p>`;
 }
 
 export function profileHtml(row: Row): string {
@@ -883,10 +891,8 @@ export function mountMateMap(host: HTMLElement, row: Row): void {
   const plates = svgEl.querySelectorAll("[data-detail]");
   const links = svgEl.querySelectorAll("[data-link]");
 
-  /** Only one plate is ever open. `stuck` is what a tap sets and a hover does
-   *  not: touch has no pointerleave to close with, a mouse does. */
+  /** Only one plate is ever open. */
   let open: number | null = null;
-  let stuck = false;
   const show = (index: number | null): void => {
     if (open === index) return;
     open = index;
@@ -904,38 +910,60 @@ export function mountMateMap(host: HTMLElement, row: Row): void {
     const index = Number((node as SVGElement).dataset.mate);
     node.addEventListener("pointerenter", (event) => {
       if ((event as PointerEvent).pointerType !== "mouse") return;
-      stuck = false;
       show(index);
     });
     node.addEventListener("pointerleave", (event) => {
-      if ((event as PointerEvent).pointerType !== "mouse" || stuck) return;
+      if ((event as PointerEvent).pointerType !== "mouse") return;
       show(null);
-    });
-    node.addEventListener("click", (event) => {
-      event.stopPropagation();
-      if (stuck && open === index) {
-        stuck = false;
-        show(null);
-      } else {
-        stuck = true;
-        show(index);
-      }
     });
     node.addEventListener("focus", () => show(index));
-    node.addEventListener("blur", () => {
-      if (!stuck) show(null);
-    });
-    node.addEventListener("keydown", (event) => {
-      if ((event as KeyboardEvent).key !== "Escape") return;
-      stuck = false;
-      show(null);
-    });
+    node.addEventListener("blur", () => show(null));
   });
 
-  svgEl.addEventListener("click", () => {
-    stuck = false;
-    show(null);
-  });
+  /*
+   * A node both reveals its figures and opens its mate's profile, and on a
+   * touch screen those cannot both happen on one tap.
+   *
+   * With a mouse there is no conflict: hovering reveals, clicking opens. The
+   * keyboard matches it — focus reveals, Enter opens. Touch has no hover, so
+   * the first tap stands in for one: it reveals the figures and arms the node,
+   * and a second tap on the same node opens the profile. Tapping anywhere else
+   * disarms, so a stray tap never navigates.
+   *
+   * The blocker sits on the SVG in the CAPTURE phase on purpose. Navigation
+   * itself is wired by the page's shared opener, from the `data-player`
+   * attribute, and that listener lives on the node. Capturing on an ancestor
+   * runs before anything on the target whatever order the two were registered
+   * in — a bubble-phase listener here would depend on `mountMateMap` happening
+   * to run before `wireOpeners`, which is true today and is not a thing to
+   * build on.
+   */
+  let touching = false;
+  let armed: Element | null = null;
+  svgEl.addEventListener(
+    "pointerdown",
+    (event) => {
+      touching = (event as PointerEvent).pointerType !== "mouse";
+    },
+    true,
+  );
+  svgEl.addEventListener(
+    "click",
+    (event) => {
+      const node = (event.target as Element).closest?.("[data-mate]") ?? null;
+      if (node === null) {
+        armed = null;
+        show(null);
+        return;
+      }
+      if (!touching || armed === node) return; // let the opener have it
+      armed = node;
+      show(Number((node as SVGElement).dataset.mate));
+      event.stopPropagation();
+      event.preventDefault();
+    },
+    true,
+  );
 }
 
 /** Draw the week chart and wire its tooltip. */
@@ -972,6 +1000,45 @@ export function mountWeekChart(host: HTMLElement, row: Row): void {
   });
   svgEl.addEventListener("mouseleave", hide);
   svgEl.addEventListener("touchend", () => setTimeout(hide, 2000), { passive: true });
+}
+
+/** Where a tap on an opener wants to go. */
+export interface OpenTarget {
+  playerId?: string;
+  sessionId?: string;
+  view?: ViewName;
+}
+
+/**
+ * Wire everything that is "tap to open": ladder rows, session cards, and the
+ * nodes and columns of the profile's two charts.
+ *
+ * Lives here rather than in the entry module so it can be tested against real
+ * mounted markup. The charts are **SVG built after the page's HTML**, and SVG
+ * elements are not `HTMLElement` — so the question of whether the opener
+ * reaches them at all is exactly the kind of thing that looks fine, ships
+ * broken, and is invisible to a test that only counts attributes.
+ *
+ * Call it after the charts are mounted; anything not in the DOM yet is missed.
+ */
+export function wireOpeners(scope: ParentNode, open: (target: OpenTarget) => void): void {
+  scope.querySelectorAll<SVGElement | HTMLElement>("[data-player], [data-session], [data-view]").forEach((element) => {
+    const fire = (): void => {
+      const { player, session, view } = element.dataset;
+      if (player !== undefined) open({ playerId: player });
+      else if (session !== undefined) open({ sessionId: session });
+      else if (view !== undefined) open({ view: view as ViewName });
+    };
+    element.addEventListener("click", fire);
+    if (element.tagName !== "BUTTON") {
+      element.addEventListener("keydown", (event) => {
+        const key = (event as KeyboardEvent).key;
+        if (key !== "Enter" && key !== " ") return;
+        event.preventDefault();
+        fire();
+      });
+    }
+  });
 }
 
 export type { Row };
