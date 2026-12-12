@@ -198,6 +198,79 @@ text.end-label { font: 600 12px var(--mono); fill: var(--ink); }
 .tip-rating { display: block; font: 600 14px/1.2 var(--mono); }
 .tip-delta { opacity: 0.75; font-size: 11px; }
 
+/* ---------------- who you play with ---------------- */
+/* Tie strength is sequential — one hue stepped by opacity, carried on the
+   `--tie` property the renderer sets per mark. Deliberately the accent rather
+   than the --zone-* ramp, which already means star band on the curve above. */
+.map-card { margin-top: 12px; }
+.map-host { position: relative; }
+svg.mate-map { display: block; max-width: 100%; }
+
+.mate-link {
+  fill: none; stroke: var(--accent); stroke-linecap: round;
+  opacity: var(--tie);
+  filter: drop-shadow(0 0 var(--glow) color-mix(in srgb, var(--accent) 50%, transparent));
+  stroke-dasharray: var(--len) var(--len); stroke-dashoffset: var(--len);
+  animation: mate-draw 0.7s cubic-bezier(0.22, 0.8, 0.3, 1) forwards;
+  animation-delay: var(--d);
+  transition: opacity 0.12s;
+}
+@keyframes mate-draw { to { stroke-dashoffset: 0; } }
+/* The tie whose figures are open, brought to full strength. */
+.mate-link.lit { opacity: 1; }
+
+/* Ties among the mates themselves: context, so recessive. They are what makes
+   a clump read as a clump rather than three spokes that happen to be near. */
+.mate-peer { stroke: var(--accent); opacity: 0.28; }
+
+.mate-node {
+  cursor: pointer; opacity: 0;
+  animation: mate-pop 0.4s ease-out forwards; animation-delay: var(--d);
+}
+@keyframes mate-pop { to { opacity: 1; } }
+.mate-disc { fill: var(--accent); fill-opacity: var(--tie); stroke: var(--surface-2); stroke-width: 1.5; }
+text.mate-name { font-family: var(--sans); font-weight: 600; fill: var(--ink); }
+.mate-node:hover text.mate-name, .mate-node:focus-visible text.mate-name { fill: var(--accent); }
+
+/* The subject's own disc borrows the neutral avatar's look rather than a hue,
+   because it is an identity and not a measurement. */
+.mate-ego-ring { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.mate-ego-disc { fill: var(--surface-3); stroke: var(--line); stroke-width: 1; }
+text.mate-ego-initials { font: 650 15px var(--sans); fill: var(--ink-2); }
+text.mate-ego-name { font: 650 14px var(--sans); fill: var(--ink); }
+text.mate-ego-sub { font: 500 10.5px var(--mono); fill: var(--ink-2); }
+text.mate-empty, text.week-empty { font: 13px var(--sans); fill: var(--ink-3); }
+
+/* Figures on demand. Their own plate, so an open one stays legible even where
+   it falls across a neighbour; only ever one is open. */
+.mate-detail { opacity: 0; transition: opacity 0.12s; pointer-events: none; }
+.mate-detail.on { opacity: 1; }
+.mate-detail rect { fill: var(--surface); stroke: var(--accent); stroke-width: 1; }
+.mate-detail text { font-family: var(--mono); font-weight: 600; fill: var(--ink); }
+
+/* The global reduce rule collapses durations but not delays, which would leave
+   a late node invisible for most of a second. */
+@media (prefers-reduced-motion: reduce) {
+  .mate-link, .mate-node { animation-delay: 0s !important; }
+}
+
+/* ---------------- week by week ---------------- */
+/* A long run is wider than the card, so the card scrolls. The host takes the
+   content's width, keeping the tooltip's arithmetic in the same coordinates as
+   the chart it is pointing at. */
+.week-card { margin-top: 12px; overflow-x: auto; }
+.week-host { position: relative; width: max-content; min-width: 100%; }
+svg.week-chart { display: block; }
+.week-baseline { stroke: var(--line); stroke-width: 1; }
+/* Won is solid, lost is hatched. The outcome is carried by FILL PATTERN, not
+   hue: --win against --loss is ΔE 1.3 under deuteranopia in dark mode, i.e.
+   the same colour to a red-green colourblind viewer. Form survives that. */
+.week-set.won { fill: var(--curve); }
+.week-set.lost { fill: url(#week-hatch); stroke: color-mix(in srgb, var(--curve) 40%, transparent); stroke-width: 1; }
+#week-hatch line { stroke: var(--curve); }
+.week-away { fill: var(--surface-3); }
+.week-hit { cursor: pointer; }
+
 .badges { display: flex; flex-wrap: wrap; gap: 6px; }
 .badge {
   font: 600 12px/1.3 var(--sans); padding: 6px 11px; border-radius: 999px;

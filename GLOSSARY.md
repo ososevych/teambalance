@@ -51,6 +51,14 @@ _Avoid_: reshuffle, re-draft, swap
 Playing with fewer than the session's on-court count, as a side of five against six. Costs the side effective strength in both the rating expectation and the balancer.
 _Avoid_: a man down, undermanned
 
+**Mate**:
+Another player credited with the same set on the same side. Counted from the set records, so a lineup that was planned and never played makes nobody anybody's mate. An opponent is not a mate, and the two are deliberately never summed into one "connection" figure — that would leave a strong number ambiguous between always together and always opposed.
+_Avoid_: teammate, partner, connection
+
+**Played week**:
+One week of a player's record, keyed by the Monday of its ISO week. The grain the profile's week chart is drawn at, because the pool books one slot a week. Two sessions in one calendar week are one played week, and a week with no sets is still a played week — an absence is part of the record, not a gap in it.
+_Avoid_: gameweek, matchweek, round
+
 ### The numbers
 
 **Rating**:
@@ -68,3 +76,7 @@ _Avoid_: unranked, new, calibrating
 **Pin**:
 A manual constraint on the balancer: two players forced onto the same side, or forced apart. The organizer's escape hatch for what the ratings cannot see.
 _Avoid_: lock, constraint, override
+
+**Tie**:
+How much two players have played together: the sets they shared a side in, and that count as a share of one of them. The share is **asymmetric** — a newcomer's only session alongside a regular is most of the newcomer's record and little of the regular's — so a tie is always read from one player's side, and the profile shows the subject's.
+_Avoid_: bond, affinity, link strength

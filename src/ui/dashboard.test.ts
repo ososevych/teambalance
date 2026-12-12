@@ -7,6 +7,8 @@ import {
   buildModel,
   ladderViewHtml,
   mountBadgeHelp,
+  mountMateMap,
+  mountWeekChart,
   mountChart,
   profileHtml,
   sessionsViewHtml,
@@ -26,6 +28,10 @@ import {
 import entrySrc from "../dashboard.ts?raw";
 import viewSrc from "./dashboard.ts?raw";
 import chartSrc from "./chart.ts?raw";
+import mateMapSrc from "./mateMap.ts?raw";
+import weekChartSrc from "./weekChart.ts?raw";
+import matesSrc from "../core/mates.ts?raw";
+import weeksSrc from "../core/weeks.ts?raw";
 import readSrc from "../storage/publicRead.ts?raw";
 // config.ts is shared with the organizer app, so whatever it exports lands in
 // the chunk both pages load. It belongs in the boundary check for that reason.
@@ -516,6 +522,10 @@ describe("the credential boundary", () => {
     ["src/dashboard.ts", entrySrc],
     ["src/ui/dashboard.ts", viewSrc],
     ["src/ui/chart.ts", chartSrc],
+    ["src/ui/mateMap.ts", mateMapSrc],
+    ["src/ui/weekChart.ts", weekChartSrc],
+    ["src/core/mates.ts", matesSrc],
+    ["src/core/weeks.ts", weeksSrc],
     ["src/storage/publicRead.ts", readSrc],
     ["src/config.ts", configSrc],
   ];
@@ -567,5 +577,90 @@ describe("milestones on the profile", () => {
     const text = (document.body.textContent ?? "").replace(/\s+/g, " ");
     expect(text).toContain(`Play ${String(SET_MILESTONES[0])} sets, then ${String(SET_MILESTONES[1])} and ${String(SET_MILESTONES[2])}`);
     expect(text).toContain(`Turn up for ${String(SESSION_MILESTONES[0])} sessions in total`);
+  });
+});
+
+describe("who you play with, on the profile", () => {
+  it("ranks the subject's mates strongest first, with their names resolved", () => {
+    const m = model(db([set(25, 20), set(25, 12)]));
+    const row = m.rows.find((r) => r.id === "a1")!;
+    // a1's side never changed, so all five team-mates sit at two sets from two.
+    expect(row.mates).toHaveLength(5);
+    expect(row.mates.every((t) => t.together === 2 && t.share === 1)).toBe(true);
+    expect(row.mates.map((t) => t.name)).not.toContain("Player A1");
+    expect(row.mates[0]!.name).toMatch(/^Player A/);
+  });
+
+  it("never lists an opponent as a mate", () => {
+    const m = model(db([set(25, 20)]));
+    const row = m.rows.find((r) => r.id === "a1")!;
+    expect(row.mates.map((t) => t.id).filter((id) => id.startsWith("b"))).toEqual([]);
+  });
+
+  it("names the closest mate and the sets behind it in the caption", () => {
+    const m = model(db([set(25, 20), set(25, 12)]));
+    const row = m.rows.find((r) => r.id === "a1")!;
+    document.body.innerHTML = profileHtml(row);
+    const text = (document.body.textContent ?? "").replace(/\s+/g, " ");
+    expect(text).toContain("Who you play with");
+    expect(text).toMatch(/Nearest and brightest is who you have shared a side with most — Player A\d, 2 of your 2 sets/);
+  });
+
+  it("draws the map into its host", () => {
+    const m = model(db([set(25, 20), set(25, 12)]));
+    const row = m.rows.find((r) => r.id === "a1")!;
+    document.body.innerHTML = profileHtml(row);
+    const host = document.querySelector("[data-mate-map]") as HTMLElement;
+    mountMateMap(host, row);
+    expect(host.querySelectorAll(".mate-node")).toHaveLength(5);
+    expect(host.querySelector(".mate-ego-name")?.textContent).toBe("Player A1");
+    // Figures stay behind a tap: none is drawn into the resting view.
+    expect(host.querySelectorAll(".mate-detail.on")).toHaveLength(0);
+  });
+
+  it("says there is nobody yet when no sets have been played", () => {
+    const row = model(db([])).rows[0]!;
+    expect(row.mates).toEqual([]);
+    document.body.innerHTML = profileHtml(row);
+    const text = (document.body.textContent ?? "").replace(/\s+/g, " ");
+    expect(text).toContain("Nobody yet");
+  });
+});
+
+describe("week by week, on the profile", () => {
+  it("gives the player one week for the one session played", () => {
+    const row = model(db([set(25, 20), set(25, 12)])).rows.find((r) => r.id === "a1")!;
+    expect(row.weeks).toHaveLength(1);
+    expect(row.weeks[0]).toMatchObject({ weekStart: "2026-11-23", sets: 2, won: 2 });
+  });
+
+  it("counts the losing side's sets too, with no wins", () => {
+    const row = model(db([set(25, 20), set(25, 12)])).rows.find((r) => r.id === "b1")!;
+    expect(row.weeks[0]).toMatchObject({ sets: 2, won: 0 });
+  });
+
+  it("spells attendance out in the caption rather than leaving it to be counted", () => {
+    const row = model(db([set(25, 20)])).rows.find((r) => r.id === "a1")!;
+    document.body.innerHTML = profileHtml(row);
+    const text = (document.body.textContent ?? "").replace(/\s+/g, " ");
+    expect(text).toContain("Week by week");
+    expect(text).toContain("Turned up 1 of the last 1 week.");
+  });
+
+  it("draws a block per set into its host", () => {
+    const row = model(db([set(25, 20), set(25, 12), set(18, 25)])).rows.find((r) => r.id === "a1")!;
+    document.body.innerHTML = profileHtml(row);
+    const host = document.querySelector("[data-week-chart]") as HTMLElement;
+    mountWeekChart(host, row);
+    expect(host.querySelectorAll(".week-set")).toHaveLength(3);
+    expect(host.querySelectorAll(".week-set.won")).toHaveLength(2);
+    expect(host.querySelectorAll(".week-set.lost")).toHaveLength(1);
+  });
+
+  it("waits for the first set before starting the run", () => {
+    const row = model(db([])).rows[0]!;
+    expect(row.weeks).toEqual([]);
+    document.body.innerHTML = profileHtml(row);
+    expect((document.body.textContent ?? "")).toContain("first week starts at the first set played");
   });
 });

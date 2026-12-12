@@ -1,3 +1,4 @@
+import { distinctMates, mateCounts } from "./mates.js";
 import { missingPlayers, onCourt } from "./rating.js";
 import type { Db, PlayerId, RatingPoint, Session } from "./types.js";
 import { replayAll } from "./replay.js";
@@ -198,8 +199,10 @@ export function deriveAchievements(db: Db): Achievements {
     counts.set(id, forPlayer);
   };
 
-  /** Everyone each player has shared a side with, ever. */
-  const mates = new Map<PlayerId, Set<PlayerId>>();
+  /** Who has shared a side with whom. Derived once, in `mates.ts`, because the
+   *  profile's connection map counts the same thing and two walks over the log
+   *  computing one domain fact is two places for it to drift. */
+  const ties = mateCounts(db);
   /** Players credited with a set in the earliest session in the record. */
   const dayOne = new Set<PlayerId>();
 
@@ -223,10 +226,6 @@ export function deriveAchievements(db: Db): Achievements {
           seen.total += 1;
           if (won) seen.won += 1;
           tally.set(id, seen);
-
-          const theirMates = mates.get(id) ?? new Set<PlayerId>();
-          for (const other of side.players) if (other !== id) theirMates.add(other);
-          mates.set(id, theirMates);
 
           if (sessionIndex === 0) dayOne.add(id);
           if (won && missing > 0) bump(id, "held-the-line");
@@ -283,7 +282,7 @@ export function deriveAchievements(db: Db): Achievements {
         entry.badges.push({ kind: "outgrew-seed", label: "Outgrew your seeding", count: 1 });
       }
 
-      const mateCount = mates.get(player.id)?.size ?? 0;
+      const mateCount = distinctMates(ties, player.id).size;
       if (mateCount >= WELL_TRAVELLED_MATES) {
         entry.badges.push({
           kind: "well-travelled",

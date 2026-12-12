@@ -13,11 +13,15 @@ import {
   type BadgeKind,
   type PlayerAchievements,
 } from "../core/badges.js";
+import { MATES_SHOWN, mateCounts, tiesAmong, tiesFor } from "../core/mates.js";
 import { effectiveStrength, expectedScore, mean, missingPlayers, onCourt } from "../core/rating.js";
 import { replayAll } from "../core/replay.js";
 import { starString } from "../core/stars.js";
 import type { PlayerId, RatingPoint, Standing } from "../core/types.js";
+import { attendanceOf, derivePlayedWeeks, type PlayedWeek } from "../core/weeks.js";
 import { renderChart, runsOf } from "./chart.js";
+import { renderMateMap, type MateMapTie } from "./mateMap.js";
+import { renderWeekChart, weekLabel } from "./weekChart.js";
 import type { PublicDb } from "../storage/publicRead.js";
 
 /**
@@ -61,6 +65,12 @@ interface Row {
   standing: Standing;
   curve: RatingPoint[];
   achievements: PlayerAchievements;
+  /** Closest mates, strongest first. Already trimmed to what a map can show. */
+  mates: MateMapTie[];
+  /** Ties between those mates, so the map can show who clusters with whom. */
+  matePeers: Map<string, number>;
+  /** Dense run of weeks from this player's first set to the latest in the log. */
+  weeks: PlayedWeek[];
 }
 
 /** One credited player's part in one set. */
@@ -172,22 +182,43 @@ export function buildModel(loaded: PublicDb): DashboardModel {
       }),
     }));
 
+  // Who plays with whom, and each player's weeks. Both are one pass over the
+  // log for the whole pool, so they are derived once here rather than per
+  // profile — a profile is opened far more often than the data changes.
+  const ties = mateCounts(db);
+  const playedWeeks = derivePlayedWeeks(db);
+
   const rows: Row[] = db.players
     .filter((player) => player.active)
-    .map((player) => ({
-      id: player.id,
-      name: player.name,
-      seed: player.seedRating,
-      standing: standings.get(player.id) ?? { rating: player.seedRating, setsPlayed: 0, stars: 3 },
-      curve: histories.get(player.id) ?? [],
-      achievements: achievements.get(player.id) ?? {
-        badges: [],
-        streak: 0,
-        longestStreak: 0,
-        setsPlayed: 0,
-        sessionsAttended: 0,
-      },
-    }))
+    .map((player) => {
+      const curve = histories.get(player.id) ?? [];
+      const mates = tiesFor(ties, player.id, curve.length)
+        .slice(0, MATES_SHOWN)
+        .map((tie) => ({ ...tie, name: nameOf.get(tie.id) ?? tie.id }));
+      return {
+        id: player.id,
+        name: player.name,
+        seed: player.seedRating,
+        standing: standings.get(player.id) ?? { rating: player.seedRating, setsPlayed: 0, stars: 3 },
+        curve,
+        achievements: achievements.get(player.id) ?? {
+          badges: [],
+          streak: 0,
+          longestStreak: 0,
+          setsPlayed: 0,
+          sessionsAttended: 0,
+        },
+        // Mates keep their names here, where the roster is in scope, so the
+        // renderer never has to resolve an id.
+        mates,
+        matePeers: tiesAmong(
+          ties,
+          mates.map((tie) => tie.id),
+          curve.length,
+        ),
+        weeks: playedWeeks.get(player.id) ?? [],
+      };
+    })
     .sort((a, b) => b.standing.rating - a.standing.rating || a.name.localeCompare(b.name));
 
   const open = db.sessions.find((session) => session.closedAt === null);
@@ -398,6 +429,44 @@ function seedLineHtml(row: Row): string {
     ${String(sessions)} ${sessions === 1 ? "session" : "sessions"}</p>`;
 }
 
+/**
+ * The connection map's section.
+ *
+ * The caption says what "closest" means, because the map encodes it as
+ * *relative* distance: without being told, a ring of near-equal mates reads
+ * as "nobody is close to me" when it actually means the opposite — the pool is
+ * well mixed, which is the balancer working.
+ */
+function mateMapHtml(row: Row): string {
+  if (row.mates.length === 0) {
+    return `<p class="empty">Nobody yet — this fills in from the first set played.</p>`;
+  }
+  const strongest = row.mates[0] as MateMapTie;
+  return `<div class="card map-card"><div class="map-host" data-mate-map></div></div>
+    <p class="foot">Nearest and brightest is who you have shared a side with most — ${esc(
+      strongest.name,
+    )}, ${String(strongest.together)} of your ${String(row.curve.length)} sets. Distance compares
+    your own mates against each other, so an even ring means a well-mixed pool.
+    Tap anyone for their figures.</p>`;
+}
+
+/**
+ * The week chart's section.
+ *
+ * Attendance is spelled out in the caption rather than left to be counted off
+ * the columns, because "11 of the last 14 weeks" is the sentence a player
+ * actually wants and the chart only implies it.
+ */
+function weekChartHtml(row: Row): string {
+  if (row.weeks.length === 0) {
+    return `<p class="empty">The first week starts at the first set played.</p>`;
+  }
+  const { turnedUp, weeks } = attendanceOf(row.weeks);
+  return `<div class="card week-card"><div class="week-host" data-week-chart></div></div>
+    <p class="foot">One column per week, one block per set — solid for a set won, hatched for one
+    lost. Turned up ${String(turnedUp)} of the last ${String(weeks)} ${weeks === 1 ? "week" : "weeks"}.</p>`;
+}
+
 export function profileHtml(row: Row): string {
   return `<div class="profile">
       <button class="back" data-back>← The pool</button>
@@ -414,6 +483,10 @@ export function profileHtml(row: Row): string {
       </div>
       ${seedLineHtml(row)}
       <div class="card chart-card"><div class="chart-host" data-chart></div></div>
+      <h2>Who you play with</h2>
+      ${mateMapHtml(row)}
+      <h2>Week by week</h2>
+      ${weekChartHtml(row)}
       <h2>Badges</h2>
       ${badgesHtml(row)}
       <h2>Session history</h2>
@@ -779,6 +852,120 @@ export function mountChart(host: HTMLElement, row: Row): void {
   svgEl.querySelectorAll(".hit").forEach((hit) => {
     const index = Number((hit as SVGElement).dataset.index);
     hit.addEventListener("mouseenter", () => show(index));
+    hit.addEventListener("touchstart", () => show(index), { passive: true });
+  });
+  svgEl.addEventListener("mouseleave", hide);
+  svgEl.addEventListener("touchend", () => setTimeout(hide, 2000), { passive: true });
+}
+
+/**
+ * Draw the connection map and wire its figure plates.
+ *
+ * Ten labelled names do not fit a phone, so a narrow host shows six. The
+ * breakpoint matches the rating chart's, and the frame turns portrait below it
+ * because that is the shape of the space available.
+ */
+export function mountMateMap(host: HTMLElement, row: Row): void {
+  if (row.mates.length === 0) return;
+  const width = Math.max(300, Math.min(host.clientWidth || 340, 860));
+  const narrow = width < 520;
+  const { svg } = renderMateMap(
+    row.mates,
+    { name: row.name, setsPlayed: row.curve.length },
+    { width, height: narrow ? 520 : 460, count: narrow ? 6 : MATES_SHOWN, peers: row.matePeers },
+  );
+  host.innerHTML = svg;
+
+  const svgEl = host.querySelector("svg");
+  if (!svgEl) return;
+  const plates = svgEl.querySelectorAll("[data-detail]");
+  const links = svgEl.querySelectorAll("[data-link]");
+
+  /** Only one plate is ever open. `stuck` is what a tap sets and a hover does
+   *  not: touch has no pointerleave to close with, a mouse does. */
+  let open: number | null = null;
+  let stuck = false;
+  const show = (index: number | null): void => {
+    if (open === index) return;
+    open = index;
+    plates.forEach((plate) => {
+      const on = Number((plate as SVGElement).dataset.detail) === index;
+      plate.classList.toggle("on", on);
+    });
+    links.forEach((link) => {
+      const on = Number((link as SVGElement).dataset.link) === index;
+      link.classList.toggle("lit", on);
+    });
+  };
+
+  svgEl.querySelectorAll("[data-mate]").forEach((node) => {
+    const index = Number((node as SVGElement).dataset.mate);
+    node.addEventListener("pointerenter", (event) => {
+      if ((event as PointerEvent).pointerType !== "mouse") return;
+      stuck = false;
+      show(index);
+    });
+    node.addEventListener("pointerleave", (event) => {
+      if ((event as PointerEvent).pointerType !== "mouse" || stuck) return;
+      show(null);
+    });
+    node.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (stuck && open === index) {
+        stuck = false;
+        show(null);
+      } else {
+        stuck = true;
+        show(index);
+      }
+    });
+    node.addEventListener("focus", () => show(index));
+    node.addEventListener("blur", () => {
+      if (!stuck) show(null);
+    });
+    node.addEventListener("keydown", (event) => {
+      if ((event as KeyboardEvent).key !== "Escape") return;
+      stuck = false;
+      show(null);
+    });
+  });
+
+  svgEl.addEventListener("click", () => {
+    stuck = false;
+    show(null);
+  });
+}
+
+/** Draw the week chart and wire its tooltip. */
+export function mountWeekChart(host: HTMLElement, row: Row): void {
+  if (row.weeks.length === 0) return;
+  const width = Math.max(260, Math.min(host.clientWidth || 320, 860));
+  const { svg, at } = renderWeekChart(row.weeks, { width, height: 120 });
+  host.innerHTML = `${svg}<div class="tip" hidden></div>`;
+
+  const svgEl = host.querySelector("svg");
+  const tip = host.querySelector(".tip");
+  if (!svgEl || !(tip instanceof HTMLElement)) return;
+
+  const show = (index: number): void => {
+    const week = row.weeks[index];
+    if (!week) return;
+    tip.textContent = weekLabel(week);
+    tip.hidden = false;
+    const { x, y } = at(index);
+    const left = Math.max(2, Math.min(x - tip.offsetWidth / 2, host.clientWidth - tip.offsetWidth - 2));
+    tip.style.left = `${String(left)}px`;
+    tip.style.top = `${String(Math.max(0, y - tip.offsetHeight - 10))}px`;
+  };
+  const hide = (): void => {
+    tip.hidden = true;
+  };
+
+  svgEl.querySelectorAll(".week-hit").forEach((hit) => {
+    const index = Number((hit as SVGElement).dataset.week);
+    hit.addEventListener("mouseenter", () => show(index));
+    hit.addEventListener("focus", () => show(index));
+    hit.addEventListener("blur", hide);
     hit.addEventListener("touchstart", () => show(index), { passive: true });
   });
   svgEl.addEventListener("mouseleave", hide);
