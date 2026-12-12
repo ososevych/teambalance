@@ -5,6 +5,8 @@ import {
   ladderViewHtml,
   mountBadgeHelp,
   mountChart,
+  mountMateMap,
+  mountWeekChart,
   profileHtml,
   sessionsViewHtml,
   sessionViewHtml,
@@ -108,6 +110,10 @@ function render(): void {
     root!.innerHTML = profileHtml(player);
     const host = root!.querySelector("[data-chart]");
     if (host instanceof HTMLElement) mountChart(host, player);
+    const mapHost = root!.querySelector("[data-mate-map]");
+    if (mapHost instanceof HTMLElement) mountMateMap(mapHost, player);
+    const weekHost = root!.querySelector("[data-week-chart]");
+    if (weekHost instanceof HTMLElement) mountWeekChart(weekHost, player);
     mountBadgeHelp(root!);
     root!.querySelector("[data-back]")?.addEventListener("click", () => go({}));
   } else if (session) {
