@@ -954,6 +954,22 @@ export function aboutViewHtml(model: DashboardModel): string {
       can be given one. A badge invented next year will apply to sets you played last year.</p>
     ${badgeLegendHtml()}
 
+    <h2>Who can see this page, and what it counts</h2>
+    <p>This page is <strong>unlisted, not private</strong>. It is kept out of Google, and there
+      are no links to it from anywhere, so you will not find it by searching for a team-mate's
+      name. But anyone who has the link can open it, and the data behind it sits in a public
+      file. Treat it as something the group can see rather than something only you can.</p>
+    <p>It also <strong>counts visits</strong> — how many people open it, which days, and which
+      pages get opened, including whose profile. That last one is why it is worth spelling out:
+      the counter records that <em>a</em> profile was opened and whose, but never who did the
+      opening. There is no cookie, no account, and nothing that follows you between visits or
+      to any other site. Nobody — including whoever runs this — can see what you personally
+      looked at.</p>
+    <p>If you would rather not be counted at all, turn on <strong>Do Not Track</strong> or
+      <strong>Global Privacy Control</strong> in your browser's privacy settings and this page
+      will skip you. And if any of this bothers you, say so — it was added to find out whether
+      the thing is used, not to watch anybody.</p>
+
     <p class="foot">Every number on this site is recomputed from the list of recorded sets each
       time the page loads — nothing is stored. So a mistyped score, once fixed, corrects the
       history as if it had never been wrong.</p>`;
