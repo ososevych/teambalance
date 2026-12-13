@@ -42,52 +42,50 @@ The site rebuilds on a push to `main`. The data repo changes every Sunday withou
 one, so closing a session has to ask this repo to rebuild. `deploy.yml` listens for a
 `repository_dispatch` of type `data-changed`.
 
-**To wire it up — this needs a person, once:**
+**This is wired up** (13 Dec 2026). It took three steps, recorded here because the token expires
+and the workflow lives in a repo this one cannot see:
 
-1. Create a fine-grained PAT on the account that owns both repos.
-   - Repository access: **only** `ososevych/teambalance`.
-   - Permissions: **Contents → Read and write** (this is what `dispatches` requires).
-   - Give it an expiry you will notice, and put a reminder where you will see it — a dead token
-     fails silently, and the symptom is a stale preview, not an error.
-2. In the **data** repo (`krakow-volleyball/teambalance-data`), add it as a secret named
-   `SITE_DISPATCH_TOKEN`.
-3. In the **data** repo, add `.github/workflows/notify-site.yml`:
+1. A fine-grained PAT on the account owning both repos — repository access **only**
+   `ososevych/teambalance`, permission **Contents → Read and write**, which is what `dispatches`
+   requires.
+2. Stored in the **data** repo as the secret `SITE_DISPATCH_TOKEN`.
+3. `.github/workflows/notify-site.yml` in the **data** repo, which POSTs a `data-changed`
+   dispatch at this repo. It has `workflow_dispatch` too, so a stale preview can be fixed from
+   there without waiting for a write.
+
+Verified end to end: a manual run of that workflow produced a `repository_dispatch` build here
+that deployed. You can always force one from either side — **Actions → Notify site** in the data
+repo, or **Actions → Deploy → Run workflow** here.
+
+### When the token expires
+
+It fails **loudly**, which cost two extra lines in the workflow and is worth it. The step checks
+the secret is non-empty and `curl` runs with `--fail`, so a dead or under-scoped PAT turns into a
+red run in the data repo's Actions tab. Without that it is completely silent, and the symptom is
+a link preview showing the wrong week — weeks later, with nothing that looks like an error.
+
+### About the rate
+
+The organizer's app commits on **every recorded set**, so a six-set evening would be six
+rebuilds, against the Pages soft limit of ten an hour (ADR 0001). The workflow therefore carries:
 
 ```yaml
-name: Notify site
-
-# The organizer's app commits db.json whenever a set is recorded or a session
-# closed. The site bakes a share card per session, so it has to rebuild.
-on:
-  push:
-    branches: [main]
-    paths: ['db.json']
-
-jobs:
-  notify:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Ask the site to rebuild
-        env:
-          TOKEN: ${{ secrets.SITE_DISPATCH_TOKEN }}
-        run: |
-          curl --fail --silent --show-error \
-            -X POST \
-            -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer $TOKEN" \
-            https://api.github.com/repos/ososevych/teambalance/dispatches \
-            -d '{"event_type":"data-changed"}'
+concurrency:
+  group: notify-site
+  cancel-in-progress: true
 ```
 
-Until that exists, the share pages still build — they are just as old as the last push here. You
-can always force one with **Actions → Deploy → Run workflow**.
+Only the newest run matters, because the site rebuilds from the whole file — so an evening
+collapses to roughly one dispatch rather than one per set. If it still brushes the limit, the
+next move is to narrow the trigger to session *closes*; the app would need to say which writes
+are which.
 
-### One thing to know about the rate
+### Changing that workflow
 
-This fires on every push to `db.json`, and the organizer's app writes on every recorded set — so
-an evening of six sets is six rebuilds. GitHub Pages soft-limits builds to 10 per hour (ADR
-0001), which a long session could brush against. If that starts biting, the fix is to narrow the
-trigger to session *closes* rather than every write; the app would need to say which is which.
+It is in the data repo, so `gh` cannot write it with the usual scopes — creating or updating
+anything under `.github/workflows/` needs the `workflow` OAuth scope, and the API answers `404`
+rather than `403` when it is missing. Clone over SSH and push; SSH is not subject to OAuth
+scopes. Or run `gh auth refresh -s workflow` first.
 
 ## Checking it
 
