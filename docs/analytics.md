@@ -4,21 +4,29 @@ The dashboard counts page views so there is some answer to "is anyone actually u
 what do they open". This is what it records, what it deliberately does not, and the one step
 left to finish it.
 
-## Finish the setup
+## Where to look
 
-The script tag in `dashboard.html` points at a placeholder site code. Until it is real, the
-script 404s, `window.goatcounter` never appears, every view queues and is dropped, and the page
-behaves exactly as before — so this is safe to leave half-done, it just counts nothing.
+**<https://krakow-volleyball.goatcounter.com>** — counting since 13 Dec 2026.
 
-1. Sign up at [goatcounter.com](https://www.goatcounter.com) and pick a code. The code is the
-   subdomain — `<code>.goatcounter.com` — and it is **public**, visible in the page source.
-   Free for non-commercial use, which this is.
-2. In **Settings → Site settings**, set the domain to `ososevych.github.io`.
-3. Replace `teambalance` in `dashboard.html`'s `data-goatcounter` URL with the code. One word,
-   one line.
+Two things that catch people out:
 
-Nothing else moves: the share pages under `dist/s/` are rewritten from the built
-`dashboard.html`, so they pick the tag up on the next build.
+- **Your own laptop does not register.** GoatCounter ignores localhost, so `pnpm dev` and a
+  local `pnpm preview` count nothing. Open the deployed URL to see a view land.
+- **If the dashboard stays empty, check the site domain first.** GoatCounter drops page views
+  whose domain does not match **Settings → Site domain**, and it does so silently — a working
+  script and an empty dashboard with no error anywhere. It must be `ososevych.github.io`.
+
+### Keep `no_onload` when touching the script tag
+
+GoatCounter's own snippet does not have it, so pasting the stock version over the tag in
+`dashboard.html` looks like a harmless tidy-up and quietly breaks the thing. This page renders
+five views from one document; the automatic count sees only the first, and the result is a
+report saying everyone looks at the pool and nobody ever opens a profile. There is a test
+pinning the setting for that reason.
+
+The site code is **public** — it is in the page source, which is fine and by design. The share
+pages under `dist/s/` are rewritten from the built `dashboard.html`, so they pick up any change
+to the tag on the next build.
 
 ## What gets recorded
 

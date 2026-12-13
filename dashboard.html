@@ -21,17 +21,18 @@
       "How it works" page says so, because ADR 0003 is that the players are
       told what this page is rather than left to assume.
 
-      `no_onload` turns off the automatic count at page load. This page renders
-      five views from the query string, and the automatic count sees only the
-      first — so every view is sent from `src/analytics/track.ts` instead.
+      `no_onload` is the one part that is NOT in GoatCounter's own snippet, and
+      it has to stay. It turns off the automatic count at page load. This page
+      renders five views from the query string and the automatic count sees
+      only the first, so pasting the stock snippet over this would silently
+      report that everyone looks at the pool and nobody ever opens a profile.
+      Every view is sent from `src/analytics/track.ts` instead.
 
-      REPLACE `teambalance` BELOW with the GoatCounter site code once the
-      account exists. Until then the script 404s, `window.goatcounter` never
-      appears, and nothing is counted — the page is unaffected either way.
-      See docs/analytics.md.
+      The site code is public by design — it is in this page's source. See
+      docs/analytics.md.
     -->
     <script
-      data-goatcounter="https://teambalance.goatcounter.com/count"
+      data-goatcounter="https://krakow-volleyball.goatcounter.com/count"
       data-goatcounter-settings='{"no_onload": true}'
       async
       src="//gc.zgo.at/count.js"
