@@ -965,10 +965,14 @@ export function aboutViewHtml(model: DashboardModel): string {
       opening. There is no cookie, no account, and nothing that follows you between visits or
       to any other site. Nobody — including whoever runs this — can see what you personally
       looked at.</p>
-    <p>If you would rather not be counted at all, turn on <strong>Do Not Track</strong> or
-      <strong>Global Privacy Control</strong> in your browser's privacy settings and this page
-      will skip you. And if any of this bothers you, say so — it was added to find out whether
-      the thing is used, not to watch anybody.</p>
+    <p>If you would rather not be counted, there is a switch:
+      <button class="inline-link" type="button" data-toggle-counting>turn counting off in this
+      browser</button>. It remembers, it is per-browser and per-device, and the same button
+      turns it back on. Turning on <strong>Do Not Track</strong> or <strong>Global Privacy
+      Control</strong> in your browser's privacy settings does the same thing everywhere at
+      once.</p>
+    <p>And if any of this bothers you, say so — it was added to find out whether the thing is
+      used, not to watch anybody.</p>
 
     <p class="foot">Every number on this site is recomputed from the list of recorded sets each
       time the page loads — nothing is stored. So a mistyped score, once fixed, corrects the

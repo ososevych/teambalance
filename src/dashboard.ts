@@ -139,6 +139,7 @@ function render(): void {
     root!.innerHTML = sessionsViewHtml(model);
   } else if (route.view === "about") {
     root!.innerHTML = aboutViewHtml(model);
+    mountCountingToggle(root!);
   } else {
     root!.innerHTML = ladderViewHtml(model);
   }
@@ -183,6 +184,25 @@ addEventListener("resize", () => {
     if (route.playerId !== null) render();
   }, 120);
 });
+
+/**
+ * The opt-out button on the explainer page.
+ *
+ * GoatCounter's own script watches for `#toggle-goatcounter` at load, flips a
+ * flag in the visitor's browser and says which way it went. So this only has
+ * to set the fragment and reload — **deliberately**: the remembering happens
+ * in the vendor's script, which is what keeps this bundle free of the browser
+ * storage it is tested never to touch (#10, #33).
+ *
+ * Reload rather than just setting the hash, because the script reads it once,
+ * at load. A same-document hash change would do nothing at all.
+ */
+function mountCountingToggle(scope: ParentNode): void {
+  scope.querySelector("[data-toggle-counting]")?.addEventListener("click", () => {
+    location.hash = "toggle-goatcounter";
+    location.reload();
+  });
+}
 
 armTracker();
 void boot();

@@ -8,13 +8,26 @@ left to finish it.
 
 **<https://krakow-volleyball.goatcounter.com>** — counting since 13 Dec 2026.
 
-Two things that catch people out:
+### If the dashboard stays empty
 
-- **Your own laptop does not register.** GoatCounter ignores localhost, so `pnpm dev` and a
-  local `pnpm preview` count nothing. Open the deployed URL to see a view land.
-- **If the dashboard stays empty, check the site domain first.** GoatCounter drops page views
-  whose domain does not match **Settings → Site domain**, and it does so silently — a working
-  script and an empty dashboard with no error anywhere. It must be `ososevych.github.io`.
+`count.js` drops a hit for exactly five reasons, and nothing else — read from the script
+itself rather than from memory:
+
+| It skips | When |
+| --- | --- |
+| `localhost` | hostname is localhost or a private IP — so `pnpm dev` and `pnpm preview` count nothing |
+| `localfile` | the page was opened as `file://` |
+| `frame` | the page is in an iframe |
+| `visibilityState` | the browser is pre-rendering the page |
+| `skipgc` | the visitor opted out (below) |
+
+So: **open the deployed URL from a phone or a normal tab** to see the first view land. After
+that, the likely culprits are an ad blocker or `no_onload` having been lost (below) — not
+anything in GoatCounter's settings.
+
+**The Site domain setting is not a filter.** It is worth setting to `ososevych.github.io`
+because the dashboard links back to your pages with it, but a wrong value does not drop hits.
+If you came here because nothing is showing, this is not the cause.
 
 ### Keep `no_onload` when touching the script tag
 
@@ -68,17 +81,26 @@ Treat the numbers as a shape, not a census.
 
 ## Opting out
 
-The page honours **Do Not Track** and **Global Privacy Control**. Both are browser settings a
-player already has, and `track()` returns before queuing anything, so an opted-out view is never
-even held in memory.
+Two ways, and between them they cover everybody.
 
-There is deliberately **no in-page opt-out switch**, and the reason is structural: a switch has
-to remember a choice, and every module in this bundle is held to a test that it
-*never touches `localStorage`* (`src/ui/dashboard.test.ts`). That rule is the credential
-boundary from #10 and #33 — the public dashboard must contain no code that reads browser
-storage, so it cannot reach the organizer's token even by accident. A visit counter is exactly
-the sort of thing that would erode it one key at a time. Adding a switch is possible, but it
-means deciding to narrow that test, which is a decision worth making on purpose.
+**Do Not Track / Global Privacy Control.** Both are browser settings a player already has.
+`track()` returns before queuing anything, so an opted-out view is never even held in memory.
+Worth knowing: **`count.js` does not check either signal itself** — look at its `filter()` and
+there is no mention of them. That is not a gap we are working around; it is the reason the
+check lives in `track.ts`, which runs first.
+
+**The counter's own toggle.** `count.js` watches for the `#toggle-goatcounter` fragment and
+flips a `skipgc` flag in the visitor's own browser, with an alert confirming which way it went.
+The "How it works" page has a button that sets the fragment and reloads, so a player can turn
+counting off without knowing any of this.
+
+That flag lives in `localStorage` — written by **GoatCounter's script, never by ours**, which
+is the distinction that matters here. Every module in this bundle is held to a test that it
+*never touches `localStorage`* (`src/ui/dashboard.test.ts`): the credential boundary from #10
+and #33, so the public dashboard contains no code that reads browser storage and cannot reach
+the organizer's token even by accident. Our button only sets `location.hash` and reloads. Keep
+it that way — a visit counter is exactly the thing that erodes a rule like that one key at a
+time, and here the vendor's script does the remembering so we do not have to.
 
 ## Telling the players
 

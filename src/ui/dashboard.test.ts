@@ -610,6 +610,18 @@ describe("telling the players what the page is", () => {
     expect(text).toContain("Do Not Track");
     expect(text).toContain("Global Privacy Control");
   });
+
+  it("offers a switch, so opting out does not need a browser setting", () => {
+    document.body.innerHTML = aboutViewHtml(model(db([set(25, 10)])));
+    const button = document.querySelector("[data-toggle-counting]");
+    expect(button).not.toBeNull();
+    expect(button?.textContent).toContain("turn counting off");
+    // The remembering is the counter's script, never ours — this bundle is
+    // tested never to touch browser storage, and the button only sets a
+    // fragment and reloads.
+    expect(entrySrc).toContain("toggle-goatcounter");
+    expect(entrySrc).not.toContain("localStorage");
+  });
 });
 
 describe("milestones on the profile", () => {
