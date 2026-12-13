@@ -16,7 +16,13 @@ import {
 import { MATES_SHOWN, mateCounts, tiesAmong, tiesFor } from "../core/mates.js";
 import { effectiveStrength, expectedScore, mean, missingPlayers, onCourt } from "../core/rating.js";
 import { replayAll } from "../core/replay.js";
+import {
+  deriveSessionSummaries,
+  type PlayerSessionLine,
+  type SessionSummary,
+} from "../core/sessionSummary.js";
 import { starString } from "../core/stars.js";
+import { slugsFor } from "../share/slug.js";
 import type { PlayerId, RatingPoint, Standing } from "../core/types.js";
 import { attendanceOf, derivePlayedWeeks, type PlayedWeek } from "../core/weeks.js";
 import { renderChart, runsOf } from "./chart.js";
@@ -47,6 +53,12 @@ const initialsOf = (name: string): string =>
     .toUpperCase();
 
 const signed = (value: number): string => (value > 0 ? `+${String(value)}` : String(value));
+
+/** "a", "a and b", "a, b and c" — so a tie reads as a sentence. */
+const listOf = (items: string[]): string =>
+  items.length < 2
+    ? (items[0] ?? "")
+    : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1] as string}`;
 
 const starsHtml = (stars: number): string =>
   `<span class="stars" aria-label="${String(stars)} of 5 stars">${starString(stars)}</span>`;
@@ -100,6 +112,17 @@ export interface SessionView {
   attendeeCount: number;
   lineupCount: number;
   sets: SetView[];
+  /** Who took the evening, what it moved, and what it awarded (#66). */
+  summary: SessionSummary;
+  /**
+   * Name of this session's share page, `s/<slug>.html`.
+   *
+   * The page the app is running on cannot be shared usefully — a chat client
+   * reads `<head>` and never runs this script, so `?session=…` previews as the
+   * site's front page. `scripts/buildShare.ts` writes a real page per session;
+   * this is how the share button finds it.
+   */
+  shareSlug: string;
 }
 
 export interface DashboardModel {
@@ -136,6 +159,26 @@ export function buildModel(loaded: PublicDb): DashboardModel {
   }
   const seedOf = new Map(db.players.map((player) => [player.id, player.seedRating]));
 
+  // Derived once for the whole document rather than per session view: asking
+  // what a session *awarded* means deriving the badges at both its boundaries,
+  // which walks every prefix of the log. See `sessionSummary.ts`.
+  const summaries = deriveSessionSummaries(db);
+  const emptySummary = (id: string): SessionSummary => ({
+    sessionId: id,
+    best: null,
+    tiedWithBest: [],
+    lines: [],
+    widestMove: 0,
+    bandUp: [],
+    bandDown: [],
+    anyNewBadges: false,
+  });
+
+  // Computed over the log's own order, because that is the order slug
+  // collisions resolve in — the reversed list below would swap which of two
+  // sessions on one afternoon gets the bare date.
+  const slugs = slugsFor(db.sessions);
+
   const sessions: SessionView[] = [...db.sessions]
     .reverse()
     .map((session) => ({
@@ -144,6 +187,8 @@ export function buildModel(loaded: PublicDb): DashboardModel {
       closed: session.closedAt !== null,
       attendeeCount: session.attendees.length,
       lineupCount: session.lineups.length,
+      summary: summaries.get(session.id) ?? emptySummary(session.id),
+      shareSlug: slugs.get(session.id) ?? session.id,
       sets: session.sets.map((set, index) => {
         const move = (id: PlayerId) => moves.get(`${id}|${session.id}|${String(index)}`);
         const side = (players: PlayerId[]): SetPlayer[] =>
@@ -579,6 +624,167 @@ const TEAM = ["Gold", "Navy"] as const;
 
 const pct = (p: number): string => `${String(Math.round(p * 100))}%`;
 
+/**
+ * Who took the evening.
+ *
+ * Deliberately a strip rather than a poster: a session where four people won
+ * three sets each has no story to tell, and a hero big enough to carry a sweep
+ * would be writing a cheque most Sundays cannot cash.
+ *
+ * Marked out by scale and a surface, never by colour. **Gold is one of the two
+ * sides of the court**, so a gold-medal treatment here would read as a team
+ * name; colour in this app stays strictly semantic — green won, red lost.
+ */
+function bestPlayerHtml(summary: SessionSummary, closed: boolean): string {
+  const best = summary.best;
+  if (!best) return "";
+
+  const band =
+    best.starsAfter > best.starsBefore
+      ? `<span class="band-move up">up a band</span>`
+      : best.starsAfter < best.starsBefore
+        ? `<span class="band-move down">down a band</span>`
+        : "";
+
+  // Naming whoever matched the win count is not a nicety: the tiebreak is the
+  // rating move, and a reader who knows two people swept would otherwise read
+  // the single name as the page getting it wrong.
+  const tied = summary.tiedWithBest;
+  const howMany =
+    best.setsWon === best.setsPlayed ? `all ${String(best.setsPlayed)}` : String(best.setsWon);
+  const names = listOf(tied.map((line) => esc(line.name)));
+  // When a whole side sweeps, everyone on it moved by the same amount — same
+  // sets, same side, same expected score — so the tiebreak never reaches the
+  // rating at all and "gained less" would simply be untrue.
+  const sameMove = tied.some((line) => line.delta === best.delta);
+  const alsoHtml =
+    tied.length === 0
+      ? ""
+      : sameMove
+        ? `<p class="also-won">${names} also won ${howMany}, for the same move. Ties go to the
+            bigger rating gain, and then to the name.</p>`
+        : `<p class="also-won">${names} also won ${howMany}, and gained less
+            (${listOf(tied.map((line) => signed(line.delta)))}) — ties go to the bigger rating
+            move.</p>`;
+
+  return `<div class="best" data-player="${esc(best.id)}" tabindex="0" role="button"
+        aria-label="Open ${esc(best.name)}">
+      <span class="avatar big" aria-hidden="true">${esc(initialsOf(best.name))}</span>
+      <div class="best-who">
+        <div class="best-label">${closed ? "Took the session" : "Ahead so far"}</div>
+        <div class="nm">${esc(best.name)}</div>
+        <div class="best-line">${
+          best.setsWon === best.setsPlayed
+            ? `Won all ${String(best.setsPlayed)}`
+            : `Won ${String(best.setsWon)} of ${String(best.setsPlayed)}`
+        } · ${starsHtml(best.starsAfter)} ${band}</div>
+      </div>
+      <div class="best-move">
+        <div class="big-number delta ${best.delta >= 0 ? "up" : "down"}">${signed(best.delta)}</div>
+        <div class="sub">${String(best.ratingBefore)} → ${String(best.ratingAfter)}</div>
+      </div>
+    </div>
+    ${alsoHtml}`;
+}
+
+/**
+ * Round a scale up to a readable end-stop, so the axis reads −90 rather than
+ * −86 and the widest bar still fills its half of the track.
+ */
+const axisMax = (widest: number): number => Math.max(10, Math.ceil(widest / 10) * 10);
+
+/**
+ * What the evening moved, as one diverging bar chart.
+ *
+ * A signed change across a set of people is what a diverging bar is *for*: the
+ * zero line does the sorting, so who gained and who gave back reads before a
+ * single number is read. Sorted by the move rather than alphabetically, which
+ * makes the chart's shape mean something — the biggest climb and the biggest
+ * drop are always at the two ends.
+ */
+function movesHtml(summary: SessionSummary): string {
+  if (summary.lines.length === 0) return "";
+  const max = axisMax(summary.widestMove);
+
+  const rows = summary.lines
+    .map((line) => {
+      const up = line.delta >= 0;
+      // Half the track per side, so a bar's length is comparable across the
+      // zero line rather than only within its own direction.
+      const width = (Math.abs(line.delta) / max) * 50;
+      return `<div class="move-row" data-player="${esc(line.id)}" tabindex="0" role="button"
+            aria-label="Open ${esc(line.name)}">
+          <div class="who">${esc(line.name)}</div>
+          <div class="track"><div class="bar ${up ? "up" : "down"}"
+            style="width: ${width.toFixed(1)}%"></div></div>
+          <div class="amt delta ${up ? "up" : "down"}">${signed(line.delta)}</div>
+        </div>`;
+    })
+    .join("");
+
+  // The scale sits in the chart's middle column so it cannot drift out of
+  // alignment with the bars when a column width is tuned.
+  return `<div class="axis" aria-hidden="true"><div class="scale">
+      <span>${signed(-max)}</span><span>0</span><span>${signed(max)}</span>
+    </div></div>
+    <div class="moves">${rows}</div>
+    ${bandNoteHtml(summary)}`;
+}
+
+/** Band changes, spelled out rather than left to be spotted in the star column. */
+function bandNoteHtml(summary: SessionSummary): string {
+  const names = (lines: PlayerSessionLine[]): string =>
+    lines.map((line) => esc(line.name)).join(", ");
+  const parts: string[] = [];
+  if (summary.bandUp.length > 0) {
+    parts.push(`${names(summary.bandUp)} up a band`);
+  }
+  if (summary.bandDown.length > 0) {
+    parts.push(`${names(summary.bandDown)} down one`);
+  }
+  if (parts.length === 0) {
+    return `<p class="foot">Nobody changed band tonight. Tap anyone for their rating curve.</p>`;
+  }
+  return `<p class="foot">${parts.join(" · ")}. Tap anyone for their rating curve.</p>`;
+}
+
+/**
+ * Badges the session awarded, grouped by the player who earned them.
+ *
+ * By player rather than by badge, because the question being answered is "did I
+ * get anything tonight" — and the names are what a player scans for.
+ */
+function newBadgesHtml(summary: SessionSummary): string {
+  if (!summary.anyNewBadges) return "";
+  const rows = summary.lines
+    .filter((line) => line.newBadges.length > 0)
+    // Most badges first, then the bigger mover — which agrees with the chart
+    // above, so two players on the same count are not in one order here and the
+    // opposite order twenty pixels up the page.
+    .sort(
+      (a, b) =>
+        b.newBadges.length - a.newBadges.length ||
+        b.delta - a.delta ||
+        a.name.localeCompare(b.name),
+    )
+    .map(
+      (line) => `<div class="earned-row">
+        <span class="earned-who" data-player="${esc(line.id)}" tabindex="0" role="button"
+          aria-label="Open ${esc(line.name)}">${esc(line.name)}</span>
+        ${line.newBadges
+          .map((badge) => badgeChipHtml(badge.kind, badge.label, badge.count))
+          .join("")}
+      </div>`,
+    )
+    .join("");
+
+  return `<h2>New badges tonight</h2>
+    <div class="earned">${rows}</div>
+    <p class="badge-how" data-badge-how hidden></p>
+    <p class="foot">Badges are worked out from the record of sets, so nobody hands them out.
+      Tap one to see how it is earned.</p>`;
+}
+
 /** One session, shown whole: every set, both rosters, and what it moved (#35). */
 export function sessionViewHtml(session: SessionView): string {
   const sideHtml = (
@@ -633,14 +839,32 @@ export function sessionViewHtml(session: SessionView): string {
     })
     .join("");
 
+  const summary = session.summary;
+
   return `<div class="session-detail">
-      <button class="back" data-back>← Sessions</button>
+      <div class="detail-top">
+        <button class="back" data-back>← Sessions</button>
+        ${
+          session.sets.length === 0
+            ? ""
+            : `<button class="share" type="button" data-share="${esc(session.shareSlug)}">Share</button>`
+        }
+      </div>
       <h1>${esc(session.label)}</h1>
       <p class="sub">${String(session.sets.length)} ${session.sets.length === 1 ? "set" : "sets"} ·
         ${String(session.attendeeCount)} players ·
         ${String(session.lineupCount)} ${session.lineupCount === 1 ? "lineup" : "lineups"}${
           session.closed ? "" : " · still being played"
         }</p>
+      ${bestPlayerHtml(summary, session.closed)}
+      ${
+        summary.lines.length === 0
+          ? ""
+          : `<h2>${session.closed ? "What the evening moved" : "What it has moved so far"}</h2>
+             ${movesHtml(summary)}`
+      }
+      ${newBadgesHtml(summary)}
+      ${session.sets.length === 0 ? "" : `<h2>Set by set</h2>`}
       ${session.sets.length === 0 ? `<p class="empty">No sets recorded yet.</p>` : sets}
       <p class="foot">The numbers beside each name are what that set did to their rating. The
         percentage is each side's chance of winning before the set, worked out from the ratings
@@ -1000,6 +1224,60 @@ export function mountWeekChart(host: HTMLElement, row: Row): void {
   });
   svgEl.addEventListener("mouseleave", hide);
   svgEl.addEventListener("touchend", () => setTimeout(hide, 2000), { passive: true });
+}
+
+/**
+ * The link to hand out for a session.
+ *
+ * Deliberately **not** the URL the reader is looking at. A chat client fetches
+ * a shared link and reads `<head>` without running any JavaScript, and this app
+ * renders every session from one shell — so `?session=…` previews as the site's
+ * front page with no picture. `scripts/buildShare.ts` writes a real page per
+ * session, and this is its address.
+ *
+ * `base` comes from Vite, so this is correct on GitHub Pages' `/teambalance/`
+ * and at a domain root without a second place to keep that in step.
+ */
+export const shareUrlFor = (slug: string, origin: string, base: string): string =>
+  `${origin}${base.endsWith("/") ? base : `${base}/`}s/${slug}.html`;
+
+/**
+ * Wire the share button: the system share sheet on a phone, the clipboard
+ * everywhere else.
+ *
+ * `navigator.share` is what a player actually wants — it opens Telegram with
+ * the link already in it. It only exists in a secure context and on a gesture,
+ * and it rejects when the sheet is dismissed, so a cancelled share must not
+ * look like a failure.
+ */
+export function mountShare(
+  scope: ParentNode,
+  url: (slug: string) => string,
+  nav: Pick<Navigator, "share" | "clipboard"> = navigator,
+): void {
+  const button = scope.querySelector<HTMLElement>("[data-share]");
+  const slug = button?.dataset.share;
+  if (!button || slug === undefined) return;
+
+  const say = (message: string): void => {
+    button.textContent = message;
+    setTimeout(() => (button.textContent = "Share"), 2000);
+  };
+
+  button.addEventListener("click", () => {
+    const link = url(slug);
+    if (typeof nav.share === "function") {
+      nav.share({ url: link }).catch(() => {
+        // Dismissing the sheet rejects. That is not an error, and the fallback
+        // would be worse than silence — a clipboard write nobody asked for.
+      });
+      return;
+    }
+    nav.clipboard
+      ?.writeText(link)
+      .then(() => say("Link copied"))
+      .catch(() => say("Press and hold to copy"));
+  });
 }
 
 /** Where a tap on an opener wants to go. */

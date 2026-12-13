@@ -8,11 +8,13 @@ import {
   ladderViewHtml,
   mountBadgeHelp,
   mountMateMap,
+  mountShare,
   mountWeekChart,
   mountChart,
   profileHtml,
   sessionsViewHtml,
   sessionViewHtml,
+  shareUrlFor,
   wireOpeners,
   type OpenTarget,
 } from "./dashboard.js";
@@ -822,5 +824,394 @@ describe("the opener, driven rather than inspected", () => {
     wireOpeners(document.body, (target) => opened.push(target));
     mouseClick(document.querySelector("tr.row") as HTMLElement);
     expect(opened).toEqual([{ playerId: m.rows[0]!.id }]);
+  });
+});
+
+/**
+ * The session summary (#66): who took the evening, what it moved for everyone
+ * who played, and which badges the evening awarded.
+ */
+describe("a session's summary", () => {
+  const summaryOf = (sets: SetRecord[], closed = true) => model(db(sets, closed));
+
+  /**
+   * A second session, for the cases that must not be answered by the first.
+   *
+   * The fixture's first session is the earliest in the log, so **everyone who
+   * plays it earns Day one** — which makes it useless for asking what a session
+   * with nothing to award looks like.
+   */
+  const secondSession = (sets: SetRecord[]) => {
+    const d = db([set(25, 20), set(20, 25)]);
+    d.sessions.push({ ...d.sessions[0]!, id: "2026-12-06", label: "Sun 6 Dec", sets });
+    const m = model(d);
+    expect(m.sessions[0]!.id, "newest session first").toBe("2026-12-06");
+    return m;
+  };
+
+  const click = (element: Element): void => {
+    element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  };
+
+  it("names who won the most sets, with what it moved them", () => {
+    // Side A takes two of three, so an A player took the session.
+    document.body.innerHTML = sessionViewHtml(
+      summaryOf([set(25, 20), set(20, 25), set(25, 20)]).sessions[0]!,
+    );
+
+    const best = document.querySelector(".best");
+    expect(best).not.toBeNull();
+    expect(best?.textContent).toContain("Took the session");
+    expect(best?.textContent).toContain("Won 2 of 3");
+    expect(best?.querySelector(".best-move .delta")).not.toBeNull();
+    // The figure is this session's own move, shown against where it started.
+    expect(best?.querySelector(".best-move .sub")?.textContent).toMatch(/^\d{4} → \d{4}$/);
+  });
+
+  it("says 'all' rather than 'n of n' when the session was swept", () => {
+    document.body.innerHTML = sessionViewHtml(
+      summaryOf([set(25, 20), set(25, 20), set(25, 20)]).sessions[0]!,
+    );
+    expect(document.querySelector(".best")?.textContent).toContain("Won all 3");
+  });
+
+  it("does not claim a session is taken while it is still being played", () => {
+    document.body.innerHTML = sessionViewHtml(
+      summaryOf([set(25, 20), set(25, 20)], false).sessions[0]!,
+    );
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("Ahead so far");
+    expect(text).not.toContain("Took the session");
+    expect(text).toContain("What it has moved so far");
+  });
+
+  it("names everyone who matched the win count, so a tie never reads as a mistake", () => {
+    document.body.innerHTML = sessionViewHtml(
+      summaryOf([set(25, 20), set(25, 20), set(25, 20)]).sessions[0]!,
+    );
+
+    const also = (document.querySelector(".also-won")?.textContent ?? "")
+      .replace(/\s+/g, " ")
+      .trim();
+    expect(also).toContain("also won all 3");
+    // Five named here plus the one in the header: the whole winning side.
+    const named = SIX_A.filter((id) => also.includes(`Player ${id.toUpperCase()}`));
+    expect(named).toHaveLength(5);
+  });
+
+  it("does not claim the others gained less when the whole side moved alike", () => {
+    // A side that sweeps shares one expected score, so everyone on it moves by
+    // the same amount and the tiebreak never reaches the rating at all.
+    const m = summaryOf([set(25, 20), set(25, 20), set(25, 20)]);
+    const { best, tiedWithBest } = m.sessions[0]!.summary;
+    expect(tiedWithBest.every((line) => line.delta === best!.delta)).toBe(true);
+
+    document.body.innerHTML = sessionViewHtml(m.sessions[0]!);
+    const also = (document.querySelector(".also-won")?.textContent ?? "")
+      .replace(/\s+/g, " ")
+      .trim();
+    expect(also).toContain("for the same move");
+    expect(also).toContain("and then to the name");
+    expect(also).not.toContain("gained less");
+  });
+
+  it("says who gained less when the move really did break the tie", () => {
+    // "g" stands in for b1 in the first session, so b1 goes into the second
+    // still provisional — a higher K, and a bigger move from the same results.
+    const d = db([set(25, 20), set(20, 25)]);
+    d.players.push({ id: "g", name: "Player G", active: true, seedRating: 1500 });
+    d.sessions[0] = {
+      ...d.sessions[0]!,
+      attendees: [...SIX_A, "b2", "b3", "b4", "b5", "b6", "g"],
+      sets: [
+        {
+          lineupSeq: 1,
+          sideA: { players: SIX_A, points: 25 },
+          sideB: { players: ["g", "b2", "b3", "b4", "b5", "b6"], points: 20 },
+        },
+      ],
+    };
+    d.sessions.push({
+      ...d.sessions[0]!,
+      id: "2026-12-06",
+      label: "Sun 6 Dec",
+      attendees: [...SIX_A, ...SIX_B],
+      sets: [set(20, 25), set(20, 25)],
+    });
+
+    const m = model(d);
+    const { best, tiedWithBest } = m.sessions[0]!.summary;
+    expect(best?.id).toBe("b1");
+    expect(tiedWithBest.length).toBeGreaterThan(0);
+
+    document.body.innerHTML = sessionViewHtml(m.sessions[0]!);
+    const also = (document.querySelector(".also-won")?.textContent ?? "")
+      .replace(/\s+/g, " ")
+      .trim();
+    expect(also).toContain("gained less");
+    expect(also).toContain("ties go to the bigger rating move");
+  });
+
+  it("says nothing about ties when the best player was alone", () => {
+    // A1 stays on the winning side for all three; the rest of A lose the middle
+    // set, leaving a single three-set winner.
+    const mixed = db([set(25, 20), set(20, 25), set(25, 20)]);
+    mixed.sessions[0]!.sets[1] = {
+      lineupSeq: 1,
+      sideA: { players: ["a1", "b2", "b3", "b4", "b5", "b6"], points: 25 },
+      sideB: { players: ["b1", "a2", "a3", "a4", "a5", "a6"], points: 20 },
+    };
+    document.body.innerHTML = sessionViewHtml(model(mixed).sessions[0]!);
+
+    expect(document.querySelector(".best")?.textContent).toContain("Won all 3");
+    expect(document.querySelector(".also-won")).toBeNull();
+  });
+
+  it("draws one bar per player credited with a set, signed by direction", () => {
+    document.body.innerHTML = sessionViewHtml(
+      summaryOf([set(25, 20), set(20, 25), set(25, 20)]).sessions[0]!,
+    );
+
+    const rows = [...document.querySelectorAll(".move-row")];
+    expect(rows).toHaveLength(12);
+    expect(rows.filter((row) => row.querySelector(".bar.up")).length).toBeGreaterThan(0);
+    expect(rows.filter((row) => row.querySelector(".bar.down")).length).toBeGreaterThan(0);
+    // Every row has exactly one bar, in exactly one direction.
+    for (const row of rows) expect(row.querySelectorAll(".bar")).toHaveLength(1);
+  });
+
+  it("orders the bars by the move, biggest gain first", () => {
+    document.body.innerHTML = sessionViewHtml(
+      summaryOf([set(25, 20), set(20, 25), set(25, 20)]).sessions[0]!,
+    );
+
+    const amounts = [...document.querySelectorAll(".move-row .amt")].map((cell) =>
+      Number((cell.textContent ?? "").replace("+", "")),
+    );
+    expect(amounts).toEqual([...amounts].sort((x, y) => y - x));
+  });
+
+  it("scales the widest bar to half the track, so the two sides compare", () => {
+    const m = summaryOf([set(25, 10), set(25, 10)]);
+    document.body.innerHTML = sessionViewHtml(m.sessions[0]!);
+
+    const widths = [...document.querySelectorAll<HTMLElement>(".bar")].map((bar) =>
+      Number.parseFloat(bar.style.width),
+    );
+    expect(widths).toHaveLength(12);
+    for (const width of widths) {
+      expect(width).toBeGreaterThan(0);
+      expect(width).toBeLessThanOrEqual(50);
+    }
+
+    // The axis end-stop is a round number at or above the widest move.
+    const scale = [...document.querySelectorAll(".axis .scale span")].map((s) => s.textContent);
+    expect(scale[1]).toBe("0");
+    const top = Number((scale[2] ?? "").replace("+", ""));
+    expect(top % 10).toBe(0);
+    expect(top).toBeGreaterThanOrEqual(m.sessions[0]!.summary.widestMove);
+  });
+
+  it("spells out who changed band, rather than leaving it to be spotted", () => {
+    // Seeds run 1350/1500/1650 by index and bands start at 1275/1425/1575, so a
+    // one-sided session pushes somebody across a threshold.
+    const m = summaryOf([set(25, 10), set(25, 10), set(25, 10)]);
+    document.body.innerHTML = sessionViewHtml(m.sessions[0]!);
+
+    const note = [...document.querySelectorAll(".session-detail .foot")]
+      .map((p) => p.textContent ?? "")
+      .find((text) => text.includes("band"));
+    const { bandUp, bandDown } = m.sessions[0]!.summary;
+    expect(note).toBeDefined();
+    if (bandUp.length > 0) expect(note).toContain("up a band");
+    if (bandDown.length > 0) expect(note).toContain("down one");
+    if (bandUp.length === 0 && bandDown.length === 0) {
+      expect(note).toContain("Nobody changed band");
+    }
+  });
+
+  it("lists the badges the session awarded, under the player who earned them", () => {
+    // The first session in the log awards Day one to all twelve, and a side
+    // that wins all three sets adds a Clean sweep on top.
+    document.body.innerHTML = sessionViewHtml(
+      summaryOf([set(25, 20), set(25, 20), set(25, 20)]).sessions[0]!,
+    );
+
+    expect(document.body.textContent).toContain("New badges tonight");
+    const rows = [...document.querySelectorAll(".earned-row")];
+    expect(rows).toHaveLength(12);
+
+    // Whoever had the biggest night is listed first, so the two badges come
+    // before the one.
+    const counts = rows.map((row) => row.querySelectorAll(".badge").length);
+    expect(counts.slice(0, 6)).toEqual([2, 2, 2, 2, 2, 2]);
+    expect(counts.slice(6)).toEqual([1, 1, 1, 1, 1, 1]);
+    for (const row of rows.slice(0, 6)) {
+      expect(row.querySelector(".earned-who")?.textContent).toMatch(/^Player A\d$/);
+      expect(row.textContent).toContain("Clean sweep");
+      expect(row.textContent).toContain("Day one");
+    }
+    for (const row of rows.slice(6)) {
+      expect(row.querySelector(".earned-who")?.textContent).toMatch(/^Player B\d$/);
+      expect(row.textContent).not.toContain("Clean sweep");
+    }
+  });
+
+  it("drops the badge section entirely when the session awarded nothing", () => {
+    // Two sets cannot be a sweep (the rule needs three), and Day one has
+    // already gone to the session before this one.
+    const m = secondSession([set(25, 20), set(20, 25)]);
+    expect(m.sessions[0]!.summary.anyNewBadges).toBe(false);
+
+    document.body.innerHTML = sessionViewHtml(m.sessions[0]!);
+    expect(document.body.textContent).not.toContain("New badges tonight");
+    expect(document.querySelectorAll(".earned-row")).toHaveLength(0);
+    // The rest of the summary is still there — only the badges were dropped.
+    expect(document.querySelector(".best")).not.toBeNull();
+    expect(document.querySelectorAll(".move-row")).toHaveLength(12);
+  });
+
+  it("credits a badge to the session that earned it, not to every later one", () => {
+    // Day one belongs to the first session alone, however many follow.
+    const m = secondSession([set(25, 20), set(25, 20), set(25, 20)]);
+
+    document.body.innerHTML = sessionViewHtml(m.sessions[0]!);
+    expect(document.body.textContent).not.toContain("Day one");
+    expect(document.body.textContent).toContain("Clean sweep");
+
+    document.body.innerHTML = sessionViewHtml(m.sessions[1]!);
+    expect(document.body.textContent).toContain("Day one");
+  });
+
+  it("explains a badge on the session page the same way a profile does", () => {
+    document.body.innerHTML = sessionViewHtml(
+      summaryOf([set(25, 20), set(25, 20), set(25, 20)]).sessions[0]!,
+    );
+    mountBadgeHelp(document.body);
+
+    const chip = document.querySelector<HTMLElement>(".earned .badge[data-badge]")!;
+    const slot = document.querySelector<HTMLElement>("[data-badge-how]")!;
+    expect(slot.hidden).toBe(true);
+    chip.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(slot.hidden).toBe(false);
+    expect(slot.textContent).toContain("Win every set of a session");
+  });
+
+  it("shows no summary at all for a session with no sets", () => {
+    document.body.innerHTML = sessionViewHtml(summaryOf([]).sessions[0]!);
+
+    expect(document.querySelector(".best")).toBeNull();
+    expect(document.querySelectorAll(".move-row")).toHaveLength(0);
+    expect(document.body.textContent).not.toContain("What the evening moved");
+    expect(document.body.textContent).toContain("No sets recorded yet");
+  });
+
+  it("opens a player from the champion strip, a bar, and a badge row", () => {
+    document.body.innerHTML = sessionViewHtml(
+      summaryOf([set(25, 20), set(25, 20), set(25, 20)]).sessions[0]!,
+    );
+    const opened: OpenTarget[] = [];
+    wireOpeners(document.body, (target) => opened.push(target));
+
+    click(document.querySelector(".best") as HTMLElement);
+    click(document.querySelector(".move-row") as HTMLElement);
+    click(document.querySelector(".earned-who") as HTMLElement);
+
+    expect(opened).toHaveLength(3);
+    for (const target of opened) expect(target.playerId).toMatch(/^[ab]\d$/);
+  });
+
+  it("offers a share link to the page a chat client can actually preview", () => {
+    const m = summaryOf([set(25, 20), set(20, 25)]);
+    document.body.innerHTML = sessionViewHtml(m.sessions[0]!);
+
+    const button = document.querySelector<HTMLElement>("[data-share]");
+    expect(button?.textContent).toBe("Share");
+    // The slug, not the session id: the id has colons and dots in it.
+    expect(button?.dataset.share).toBe("2026-11-29");
+  });
+
+  it("builds the share URL under the site's base path", () => {
+    expect(shareUrlFor("2026-12-13", "https://ososevych.github.io", "/teambalance/")).toBe(
+      "https://ososevych.github.io/teambalance/s/2026-12-13.html",
+    );
+    // A base without its trailing slash must not produce a doubled path.
+    expect(shareUrlFor("2026-12-13", "https://example.com", "/")).toBe(
+      "https://example.com/s/2026-12-13.html",
+    );
+    expect(shareUrlFor("2026-12-13", "https://example.com", "")).toBe(
+      "https://example.com/s/2026-12-13.html",
+    );
+  });
+
+  it("opens the share sheet where there is one", () => {
+    document.body.innerHTML = sessionViewHtml(summaryOf([set(25, 20)]).sessions[0]!);
+    const shared: unknown[] = [];
+    mountShare(document.body, (slug) => `https://x/${slug}`, {
+      share: (data: ShareData) => {
+        shared.push(data);
+        return Promise.resolve();
+      },
+      clipboard: undefined as unknown as Clipboard,
+    });
+
+    click(document.querySelector("[data-share]") as HTMLElement);
+    expect(shared).toEqual([{ url: "https://x/2026-11-29" }]);
+  });
+
+  it("copies the link where there is no share sheet, and says so", async () => {
+    document.body.innerHTML = sessionViewHtml(summaryOf([set(25, 20)]).sessions[0]!);
+    const copied: string[] = [];
+    mountShare(document.body, (slug) => `https://x/${slug}`, {
+      share: undefined as unknown as Navigator["share"],
+      clipboard: {
+        writeText: (text: string) => {
+          copied.push(text);
+          return Promise.resolve();
+        },
+      } as Clipboard,
+    });
+
+    const button = document.querySelector<HTMLElement>("[data-share]")!;
+    click(button);
+    await Promise.resolve();
+    expect(copied).toEqual(["https://x/2026-11-29"]);
+    expect(button.textContent).toBe("Link copied");
+  });
+
+  it("does not treat a dismissed share sheet as a failure", async () => {
+    document.body.innerHTML = sessionViewHtml(summaryOf([set(25, 20)]).sessions[0]!);
+    mountShare(document.body, (slug) => `https://x/${slug}`, {
+      share: () => Promise.reject(new Error("AbortError")),
+      clipboard: undefined as unknown as Clipboard,
+    });
+
+    const button = document.querySelector<HTMLElement>("[data-share]")!;
+    click(button);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(button.textContent).toBe("Share");
+  });
+
+  it("has nothing to share from a session with no sets", () => {
+    document.body.innerHTML = sessionViewHtml(summaryOf([]).sessions[0]!);
+    expect(document.querySelector("[data-share]")).toBeNull();
+  });
+
+  it("derives the summary from the log, so a corrected score re-settles it", () => {
+    const sweptIn = (m: ReturnType<typeof summaryOf>): string[] =>
+      m.sessions[0]!.summary.lines
+        .filter((line) => line.newBadges.some((badge) => badge.kind === "clean-sweep"))
+        .map((line) => line.id);
+
+    const swept = summaryOf([set(25, 20), set(25, 20), set(25, 20)]);
+    expect(swept.sessions[0]!.summary.best?.setsWon).toBe(3);
+    expect(sweptIn(swept).sort()).toEqual(SIX_A);
+
+    // The last set was really a loss. The sweep goes with it, and so does the
+    // three-set win count — nothing had to be migrated.
+    const corrected = summaryOf([set(25, 20), set(25, 20), set(20, 25)]);
+    expect(corrected.sessions[0]!.summary.best?.setsWon).toBe(2);
+    expect(sweptIn(corrected)).toEqual([]);
   });
 });

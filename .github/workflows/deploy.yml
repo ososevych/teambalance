@@ -2,11 +2,20 @@ name: Deploy
 
 # Pull requests into main run the checks only; a push to main (a merge) runs
 # the checks and then deploys. Pages is never touched from a PR.
+#
+# `repository_dispatch` is the third trigger, and it is here because the data
+# lives in ANOTHER repo (ADR 0001). The build bakes an og:image and og:title
+# per session so a shared link previews as that session — a snapshot of the set
+# log at build time — so closing a session has to rebuild the site or the
+# preview is a week out of date. The data repo fires this on every push to
+# db.json. See docs/share-pages.md for the token it needs.
 on:
   pull_request:
     branches: [main]
   push:
     branches: [main]
+  repository_dispatch:
+    types: [data-changed]
   workflow_dispatch:
 
 # The site is public and holds no secrets: the write token is pasted by the
@@ -36,6 +45,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
+      # Reads the live set log to bake the per-session share pages. A PR build
+      # does it too, so a change that breaks the card fails the PR rather than
+      # the deploy.
       - run: pnpm build
       - if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v5
