@@ -10,6 +10,8 @@ for the problem and the idea.
 - `docs/agents/domain.md` — single-context repo: `GLOSSARY.md` at the root, ADRs in `docs/adr/`.
 - `docs/share-pages.md` — why `pnpm build` emits a page per session into `dist/s/`, and the
   one piece of the chain that lives in the **data** repo.
+- `docs/analytics.md` — what the visit counter records about named players, what it cannot
+  see, and why there is no stored opt-out.
 
 ## Working agreements
 
@@ -24,6 +26,13 @@ for the problem and the idea.
 - Ratings, star bands, badges and streaks are all **derived by replaying the set log** and never
   stored (`docs/adr/0002-ratings-are-derived-not-stored.md`). Anything new in that family should
   be a pure function of the log too.
+- **The dashboard counts visits, including whose profile is opened.** What is recorded about
+  people is decided in one pure module, `src/analytics/page.ts` — keep it there rather than in
+  transport code. Two rules hold it honest: every module in this bundle is tested to
+  **never touch `localStorage`** (the credential boundary, #10/#33 — which is why the opt-out
+  is Do Not Track and not a stored switch), and the "How it works" page states what is counted,
+  with tests pinning the sentences. **If the recording widens, that text widens first.**
+  See `docs/analytics.md`.
 - **A shared link previews from a baked page, not from the app.** Chat clients read `<head>`
   and never run JavaScript, so `dashboard.html?session=…` cannot preview as a session.
   `pnpm build` writes `dist/s/<date>.html` + `.png` per session, and the app's Share button

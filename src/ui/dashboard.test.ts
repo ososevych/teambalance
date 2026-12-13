@@ -37,6 +37,8 @@ import weekChartSrc from "./weekChart.ts?raw";
 import matesSrc from "../core/mates.ts?raw";
 import weeksSrc from "../core/weeks.ts?raw";
 import readSrc from "../storage/publicRead.ts?raw";
+import trackSrc from "../analytics/track.ts?raw";
+import analyticsPageSrc from "../analytics/page.ts?raw";
 // config.ts is shared with the organizer app, so whatever it exports lands in
 // the chunk both pages load. It belongs in the boundary check for that reason.
 import configSrc from "../config.ts?raw";
@@ -532,6 +534,12 @@ describe("the credential boundary", () => {
     ["src/core/weeks.ts", weeksSrc],
     ["src/storage/publicRead.ts", readSrc],
     ["src/config.ts", configSrc],
+    // The visit counter ships in this bundle too, and it is exactly the kind of
+    // module that wants to remember a choice in browser storage. It is held to
+    // the same rule, which is why the opt-out is the browser's Do Not Track
+    // signal rather than a stored switch.
+    ["src/analytics/track.ts", trackSrc],
+    ["src/analytics/page.ts", analyticsPageSrc],
   ];
 
   it("never imports the write path", () => {
@@ -562,6 +570,45 @@ describe("the page itself", () => {
   it("loads its own entry, not the organizer app's", () => {
     expect(pageHtml).toContain("/src/dashboard.ts");
     expect(pageHtml).not.toContain("/src/main.ts");
+  });
+
+  it("turns off the counter's automatic page view", () => {
+    // This page renders five views from one document. The automatic count sees
+    // only the first, so it would report that nobody ever opens a profile.
+    // Every view is sent from src/analytics/track.ts instead.
+    expect(pageHtml).toContain("data-goatcounter");
+    expect(pageHtml).toMatch(/data-goatcounter-settings='[^']*"no_onload":\s*true/);
+  });
+});
+
+describe("telling the players what the page is", () => {
+  const about = () => {
+    document.body.innerHTML = aboutViewHtml(model(db([set(25, 10)])));
+    return (document.body.textContent ?? "").replace(/\s+/g, " ");
+  };
+
+  it("says the page is unlisted rather than private", () => {
+    // ADR 0003: the players are told in those terms, not left to assume a
+    // privacy the page does not have.
+    expect(about()).toContain("unlisted, not private");
+  });
+
+  it("says that visits are counted, and that profile views are among them", () => {
+    const text = about();
+    expect(text).toContain("counts visits");
+    expect(text).toContain("whose profile");
+  });
+
+  it("says what the counting cannot see, because that is the part that worries people", () => {
+    const text = about();
+    expect(text).toContain("never who did the opening");
+    expect(text).toContain("no cookie");
+  });
+
+  it("tells a player how to opt out, using a setting they already have", () => {
+    const text = about();
+    expect(text).toContain("Do Not Track");
+    expect(text).toContain("Global Privacy Control");
   });
 });
 

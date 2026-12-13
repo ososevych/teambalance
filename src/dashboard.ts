@@ -1,3 +1,5 @@
+import { armTracker, track } from "./analytics/track.js";
+import type { Page } from "./analytics/page.js";
 import { loadPublicDb, PublicReadError } from "./storage/publicRead.js";
 import {
   aboutViewHtml,
@@ -103,6 +105,19 @@ function render(): void {
     route.playerId === null ? undefined : model.rows.find((row) => row.id === route.playerId);
   const session = route.sessionId === null ? undefined : model.sessions.find((s) => s.id === route.sessionId);
 
+  // Counted from what was actually rendered, not from what the URL asked for:
+  // a stale link to a departed player falls through to the pool below, and
+  // recording it as a profile view would invent a visit to a page nobody saw.
+  const counted: Page = player
+    ? { kind: "player", id: player.id, name: player.name }
+    : session
+      ? { kind: "session", slug: session.shareSlug, label: session.label }
+      : route.view === "sessions"
+        ? { kind: "sessions" }
+        : route.view === "about"
+          ? { kind: "about" }
+          : { kind: "pool" };
+
   if (player) {
     root!.innerHTML = profileHtml(player);
     const host = root!.querySelector("[data-chart]");
@@ -130,6 +145,8 @@ function render(): void {
 
   // After the charts are mounted: their nodes are openers too.
   wireOpeners(root!, go);
+
+  track(counted);
 }
 
 async function boot(): Promise<void> {
@@ -147,6 +164,9 @@ async function boot(): Promise<void> {
         : "Something went wrong reading the data. Check the connection and try again.",
       true,
     );
+    // Counted too, so an afternoon when GitHub was unreachable reads as
+    // failures rather than as nobody bothering to look.
+    track({ kind: "error" });
   }
 }
 
@@ -164,4 +184,5 @@ addEventListener("resize", () => {
   }, 120);
 });
 
+armTracker();
 void boot();
