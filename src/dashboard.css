@@ -392,6 +392,88 @@ svg.week-chart { display: block; }
 }
 .rebalance::before, .rebalance::after { content: ""; height: 1px; background: var(--line); flex: 1; }
 
+.detail-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+/* The link a chat client can actually preview — a different page from the one
+   being read, which is why it needs a button rather than the address bar. */
+.share {
+  appearance: none; cursor: pointer;
+  border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2);
+  font: 600 12.5px/1 var(--sans); padding: 8px 14px; border-radius: 999px;
+  margin-bottom: 12px;
+}
+.share:hover { border-color: var(--ink-3); color: var(--ink); }
+
+/* ---------------- session summary (#66) ----------------
+ *
+ * Three columns shared by the axis and every bar, declared once here so the
+ * scale cannot drift out of alignment with the bars when a width is tuned.
+ */
+.session-detail { --who-col: 92px; --amt-col: 46px; --col-gap: 8px; }
+
+/* Who took the evening. A strip, not a poster: most Sundays have no story, and
+ * a hero sized for a clean sweep would overstate four people winning three
+ * sets each. Marked out by scale and surface only — Gold is one of the two
+ * sides of the court, so a gold-medal treatment would read as a team name. */
+.best {
+  display: grid; grid-template-columns: auto 1fr auto; gap: 11px; align-items: center;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface-2); padding: 12px; margin-top: 12px; cursor: pointer;
+}
+.best:hover { border-color: var(--ink-3); }
+.best-label {
+  font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.1em;
+  color: var(--ink-3); font-weight: 650;
+}
+.best-who .nm { font: 650 16px/1.2 var(--sans); letter-spacing: -0.01em; margin-top: 1px; }
+.best-line { font-size: 12px; color: var(--ink-2); margin-top: 3px; }
+.best-move { text-align: right; }
+.best-move .big-number { font-size: 22px; }
+.band-move { font-size: 10.5px; font-weight: 650; }
+.band-move.up { color: var(--win); }
+.band-move.down { color: var(--loss); }
+.also-won { margin: 8px 2px 0; font-size: 12px; color: var(--ink-3); line-height: 1.45; }
+
+/* What the evening moved: one diverging bar per player, sorted by the move.
+ * The zero line does the sorting, so who gained and who gave back reads before
+ * a single number does. */
+.axis, .move-row {
+  display: grid; grid-template-columns: var(--who-col) 1fr var(--amt-col);
+  gap: var(--col-gap); align-items: center;
+}
+.axis { margin-bottom: 4px; }
+.axis .scale {
+  grid-column: 2; display: flex; justify-content: space-between;
+  font: 500 10px/1 var(--mono); color: var(--ink-3);
+}
+.moves { display: flex; flex-direction: column; }
+.move-row { padding: 5px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+.move-row:last-child { border-bottom: 0; }
+.move-row:hover { background: var(--surface-2); }
+.move-row .who {
+  font-size: 13px; font-weight: 500;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.move-row .amt { text-align: right; font-size: 12.5px; }
+.track { position: relative; height: 16px; }
+/* Drawn past the bar's height so the zero line reads as one continuous rule
+   down the chart rather than twelve separate ticks. */
+.track::before {
+  content: ""; position: absolute; left: 50%; top: -5px; bottom: -5px;
+  width: 1px; background: var(--line);
+}
+.bar { position: absolute; top: 3px; height: 10px; border-radius: 2px; }
+.bar.up { left: 50%; background: var(--win); }
+.bar.down { right: 50%; background: var(--loss); }
+
+/* Badges the session awarded, by the player who earned them — the names are
+   what a player scans for. */
+.earned { display: flex; flex-direction: column; gap: 7px; }
+.earned-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.earned-who {
+  font: 620 13px/1.3 var(--sans); min-width: 86px; cursor: pointer;
+}
+.earned-who:hover { color: var(--accent); }
+
 /* ---------------- prose ---------------- */
 .prose { max-width: 62ch; }
 .prose p { margin: 0 0 13px; }

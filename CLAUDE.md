@@ -8,6 +8,8 @@ for the problem and the idea.
 - `docs/agents/issue-tracker.md` — issues live in GitHub Issues, driven with the `gh` CLI;
   includes the wayfinding operations (`wayfinder:map`, child tickets, native blocking).
 - `docs/agents/domain.md` — single-context repo: `GLOSSARY.md` at the root, ADRs in `docs/adr/`.
+- `docs/share-pages.md` — why `pnpm build` emits a page per session into `dist/s/`, and the
+  one piece of the chain that lives in the **data** repo.
 
 ## Working agreements
 
@@ -22,6 +24,11 @@ for the problem and the idea.
 - Ratings, star bands, badges and streaks are all **derived by replaying the set log** and never
   stored (`docs/adr/0002-ratings-are-derived-not-stored.md`). Anything new in that family should
   be a pure function of the log too.
+- **A shared link previews from a baked page, not from the app.** Chat clients read `<head>`
+  and never run JavaScript, so `dashboard.html?session=…` cannot preview as a session.
+  `pnpm build` writes `dist/s/<date>.html` + `.png` per session, and the app's Share button
+  points there. The slug rule is in `src/share/slug.ts` and is shared by both — do not
+  reimplement it. `docs/share-pages.md` has the rest.
 - **"Game" is not a word in this domain.** `GLOSSARY.md` lists it under _Avoid_ for both **Set**
   and **Session**, because it blurs the two units replay depends on. Say *set* (the rated event)
   or *session* (the booked slot), and correct the word when it appears — including when the

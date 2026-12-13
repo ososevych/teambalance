@@ -6,10 +6,12 @@ import {
   mountBadgeHelp,
   mountChart,
   mountMateMap,
+  mountShare,
   mountWeekChart,
   profileHtml,
   sessionsViewHtml,
   sessionViewHtml,
+  shareUrlFor,
   wireOpeners,
   type DashboardModel,
   type Row,
@@ -40,13 +42,28 @@ interface Route {
 
 const VIEWS: ViewName[] = ["pool", "sessions", "about"];
 
+/**
+ * The session a per-session share page is pinned to.
+ *
+ * `scripts/buildShare.ts` emits `s/<date>.html` for every session so that a
+ * link shared in a chat previews as that session — chat clients read `<head>`
+ * and never run this script. Those pages have no query string, so the session
+ * they are about is stated in a meta tag instead.
+ *
+ * The query string still wins, so a shared page can be navigated away from
+ * normally once it is open.
+ */
+const pinnedSessionId = (): string | null =>
+  document.querySelector<HTMLMetaElement>('meta[name="session-id"]')?.content || null;
+
 function routeFromUrl(): Route {
   const params = new URLSearchParams(location.search);
   const asked = params.get("view");
+  const explicit = params.has("view") || params.has("player") || params.has("session");
   return {
     view: VIEWS.includes(asked as ViewName) ? (asked as ViewName) : "pool",
     playerId: params.get("player"),
-    sessionId: params.get("session"),
+    sessionId: params.get("session") ?? (explicit ? null : pinnedSessionId()),
   };
 }
 
@@ -98,6 +115,10 @@ function render(): void {
     root!.querySelector("[data-back]")?.addEventListener("click", () => go({}));
   } else if (session) {
     root!.innerHTML = sessionViewHtml(session);
+    // The session page awards badges too, so its chips explain themselves the
+    // same way a profile's do.
+    mountBadgeHelp(root!);
+    mountShare(root!, (slug) => shareUrlFor(slug, location.origin, import.meta.env.BASE_URL));
     root!.querySelector("[data-back]")?.addEventListener("click", () => go({ view: "sessions" }));
   } else if (route.view === "sessions") {
     root!.innerHTML = sessionsViewHtml(model);

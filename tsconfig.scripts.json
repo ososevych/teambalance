@@ -1,0 +1,14 @@
+{
+  /*
+   * Build scripts run in Node, not the browser, so they need Node's types —
+   * and the app must NOT have them. `src/` is checked against `vite/client`
+   * only, which is what stops browser code reaching for `fs` or `process` by
+   * accident. Keeping the two type environments apart is the point of this
+   * second config.
+   */
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node", "vite/client", "vitest/globals"]
+  },
+  "include": ["scripts", "src"]
+}
