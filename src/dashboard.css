@@ -148,6 +148,19 @@ table.ladder, table.history { width: 100%; border-collapse: collapse; }
 .ladder tr.row { cursor: pointer; }
 .ladder tr.row:hover td { background: var(--surface-2); }
 
+.pool-count { margin: -4px 0 14px; }
+details.waiting { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 12px; }
+details.waiting summary { cursor: pointer; color: var(--ink-2); font-size: 14px; font-weight: 600; }
+details.waiting .foot { margin-top: 8px; }
+.waiting-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.waiting-player {
+  display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px 4px 4px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2);
+  color: inherit; font: inherit; cursor: pointer;
+}
+.waiting-player:hover { background: var(--surface-3); }
+.waiting-player .avatar { width: 26px; height: 26px; font-size: 10px; }
+
 .who { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .who-text { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; min-width: 0; }
 .nm { font-weight: 600; }

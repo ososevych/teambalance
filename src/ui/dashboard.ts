@@ -298,11 +298,60 @@ function liveHtml(model: DashboardModel): string {
     </div>`;
 }
 
+/**
+ * Who has a measured rating, and who is still only carrying their seed.
+ *
+ * A player with no sets has nothing but the organizer's hand-assigned starting
+ * level — an input, not a result. Ranking that against earned ratings lets a
+ * newcomer seeded high sit above people who have actually played, and puts the
+ * organizer's guess about someone who never came on public display. So they
+ * are kept off the table and named separately, without a number or a place.
+ */
+export function splitPool(rows: Row[]): { rated: Row[]; waiting: Row[] } {
+  return {
+    rated: rows.filter((row) => row.standing.setsPlayed > 0),
+    waiting: rows
+      .filter((row) => row.standing.setsPlayed === 0)
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
+function poolCountHtml(model: DashboardModel): string {
+  const { rated, waiting } = splitPool(model.rows);
+  if (rated.length === 0 && waiting.length === 0) return "";
+  const parts = [`${String(rated.length)} rated`];
+  if (waiting.length > 0) parts.push(`${String(waiting.length)} waiting for their first set`);
+  return `<p class="sub pool-count" data-pool-count>${parts.join(" · ")}</p>`;
+}
+
+function waitingHtml(waiting: Row[]): string {
+  if (waiting.length === 0) return "";
+  const names = waiting
+    .map(
+      (row) =>
+        `<button class="waiting-player" type="button" data-player="${esc(row.id)}" aria-label="Open ${esc(row.name)}">
+          <span class="avatar" aria-hidden="true">${esc(initialsOf(row.name))}</span>
+          <span class="nm">${esc(row.name)}</span>
+        </button>`,
+    )
+    .join("");
+  return `<details class="waiting" data-waiting>
+      <summary>Not played yet · ${String(waiting.length)}</summary>
+      <p class="foot">On the list, but no sets yet — so no rating to rank. They join the table
+        after their first set.</p>
+      <div class="waiting-list">${names}</div>
+    </details>`;
+}
+
 function ladderHtml(model: DashboardModel): string {
   if (model.rows.length === 0) {
     return `<p class="empty">No players yet.</p>`;
   }
-  const rows = model.rows
+  const { rated, waiting } = splitPool(model.rows);
+  if (rated.length === 0) {
+    return `<p class="empty">Nobody has played a set yet.</p>${waitingHtml(waiting)}`;
+  }
+  const rows = rated
     .map((row, index) => {
       const played = row.standing.setsPlayed;
       return `<tr class="row" data-player="${esc(row.id)}" tabindex="0" role="button" aria-label="Open ${esc(row.name)}">
@@ -310,7 +359,7 @@ function ladderHtml(model: DashboardModel): string {
         <td class="who">
           <span class="avatar" aria-hidden="true">${esc(initialsOf(row.name))}</span>
           <span class="who-text"><span class="nm">${esc(row.name)}</span>${fireHtml(row.achievements.streak, true)}
-            <span class="sub">${played === 0 ? "not played yet" : `${String(played)} ${played === 1 ? "set" : "sets"}`}</span></span>
+            <span class="sub">${String(played)} ${played === 1 ? "set" : "sets"}</span></span>
         </td>
         <td class="band">${starsHtml(row.standing.stars)}</td>
         <td class="rating">${String(row.standing.rating)}</td>
@@ -321,7 +370,8 @@ function ladderHtml(model: DashboardModel): string {
   return `<div class="scroll-x"><table class="ladder">
       <thead><tr><th class="rank">#</th><th>Player</th><th>Band</th><th class="rating">Rating</th></tr></thead>
       <tbody>${rows}</tbody>
-    </table></div>`;
+    </table></div>
+    ${waitingHtml(waiting)}`;
 }
 
 function historyHtml(row: Row): string {
@@ -581,6 +631,7 @@ export function ladderViewHtml(model: DashboardModel): string {
     "pool",
     model,
     `<h1>The pool</h1>
+      ${poolCountHtml(model)}
       ${liveHtml(model)}
       ${ladderHtml(model)}
       <p class="foot">Tap anyone for their rating curve, badges and session history.</p>`,
