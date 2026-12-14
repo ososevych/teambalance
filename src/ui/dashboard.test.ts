@@ -120,6 +120,63 @@ describe("the ladder", () => {
   });
 });
 
+describe("players who have not played yet", () => {
+  /** Two newcomers on the list, never on court — one seeded at the top. */
+  const withNewcomers = (): Db => {
+    const d = db([set(25, 20), set(25, 12)]);
+    d.players.push(
+      { id: "n1", name: "Zed Newcomer", active: true, seedRating: 1650 },
+      { id: "n2", name: "Amy Newcomer", active: true, seedRating: 1350 },
+    );
+    return d;
+  };
+
+  it("keeps them off the ranked table, so a high seed cannot outrank people who played", () => {
+    document.body.innerHTML = ladderViewHtml(model(withNewcomers()));
+    const ranked = [...document.querySelectorAll("table.ladder tr.row")].map(
+      (row) => (row as HTMLElement).dataset.player,
+    );
+    expect(ranked).toHaveLength(12);
+    expect(ranked).not.toContain("n1");
+    expect(ranked).not.toContain("n2");
+  });
+
+  it("names them in a separate list, alphabetically, with no rating or place", () => {
+    document.body.innerHTML = ladderViewHtml(model(withNewcomers()));
+    const waiting = document.querySelector("[data-waiting]");
+    expect(waiting?.querySelector("summary")?.textContent).toBe("Not played yet · 2");
+    const names = [...waiting!.querySelectorAll(".waiting-player")].map((b) => (b as HTMLElement).dataset.player);
+    expect(names).toEqual(["n2", "n1"]);
+    expect(waiting!.textContent).not.toContain("1650");
+    expect(waiting!.textContent).not.toContain("1350");
+  });
+
+  it("still opens their profile from the list", () => {
+    document.body.innerHTML = ladderViewHtml(model(withNewcomers()));
+    expect(document.querySelector('.waiting-player[data-player="n1"]')).not.toBeNull();
+  });
+
+  it("counts both groups under the heading", () => {
+    document.body.innerHTML = ladderViewHtml(model(withNewcomers()));
+    expect(document.querySelector("[data-pool-count]")?.textContent).toBe(
+      "12 rated · 2 waiting for their first set",
+    );
+  });
+
+  it("shows no waiting list, and no waiting count, when everyone has played", () => {
+    document.body.innerHTML = ladderViewHtml(model(db([set(25, 20)])));
+    expect(document.querySelector("[data-waiting]")).toBeNull();
+    expect(document.querySelector("[data-pool-count]")?.textContent).toBe("12 rated");
+  });
+
+  it("says so plainly when nobody has played a set yet", () => {
+    document.body.innerHTML = ladderViewHtml(model(db([])));
+    expect(document.querySelector("table.ladder")).toBeNull();
+    expect(document.body.textContent).toContain("Nobody has played a set yet");
+    expect(document.querySelector("[data-waiting] summary")?.textContent).toBe("Not played yet · 12");
+  });
+});
+
 describe("the profile", () => {
   const m = model(db([set(25, 10), set(20, 25), set(25, 22)]));
   const row = m.rows.find((r) => r.id === "a1")!;
