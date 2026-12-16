@@ -353,6 +353,68 @@ svg.week-chart { display: block; }
 .foot.host a { color: var(--accent); text-decoration: none; font-weight: 600; }
 .foot.host a:hover { text-decoration: underline; }
 
+/* ---------------- the masthead band (the pool only) ----------------
+ *
+ * The pool's own photograph across the top of the front door. Deliberately
+ * NOT on every view: a profile is something you navigated to on purpose, and
+ * a 200px photograph above it would be a wall rather than a welcome.
+ *
+ * Every colour here is an explicit literal, not a theme token. The band sits
+ * on a photograph rather than on the page ground, so it is the same in light
+ * and dark — a token would make the text follow a theme the picture behind it
+ * cannot.
+ */
+.hero {
+  position: relative; isolation: isolate;
+  display: flex; align-items: center;
+  aspect-ratio: 1600 / 500;
+  margin: 0 0 14px; border-radius: var(--radius); overflow: hidden;
+  /* The blurred twenty-pixel version, inlined: the band holds its own colour
+     from the first paint instead of being a dark hole until the photo lands. */
+  background: #0d1117 url("data:image/webp;base64,UklGRoIAAABXRUJQVlA4IHYAAAAwBACdASoUAAYAPsFOoEqnpCMhsAgA8BgJYwCdMoMxgER+7nVS1HAypcAA/tJTrA6aKG/w0/r41kNQ5qERbA5EGcin1U05muErF5DVkFJFtd1xcEkkjiHoiPz5M1xaVDr/kN+NiiCuT7JfO2bWbIVgc09jgAAA") center/cover no-repeat;
+}
+.hero-img {
+  position: absolute; inset: 0; z-index: -2;
+  width: 100%; height: 100%;
+  object-fit: cover; object-position: center 42%;
+}
+/* Pulled left, and only left: the centre of the frame is where Maria is, and
+   a wash across the whole band would dull the one part worth seeing. */
+.hero-veil {
+  position: absolute; inset: 0; z-index: -1;
+  background: linear-gradient(to right,
+    rgba(13, 17, 23, 0.92) 0%,
+    rgba(13, 17, 23, 0.55) 34%,
+    rgba(13, 17, 23, 0.1) 62%,
+    rgba(13, 17, 23, 0) 78%);
+}
+.hero-copy {
+  padding: 0 16px; max-width: 62%;
+  display: flex; flex-direction: column; gap: 5px;
+}
+.hero .eyebrow { color: #cbb79d; }
+.hero-line {
+  margin: 0; color: #f5f2ed;
+  font: 700 clamp(17px, 4.1vw, 30px)/1.06 var(--sans);
+  letter-spacing: -0.03em; text-wrap: balance;
+}
+
+/* A phone is narrower than the band is wide, so the type needs more height to
+   sit in and more scrim behind it. Cropping the outer players is the price.
+   11/5 was measured against 5/2 and 19/10: any thinner and the faces stop
+   being faces; any taller and the crop eats a third person from each end. */
+@media (max-width: 560px) {
+  .hero { aspect-ratio: 11 / 5; }
+  .hero-copy { max-width: 76%; }
+  .hero-veil {
+    background: linear-gradient(to right,
+      rgba(13, 17, 23, 0.94) 0%,
+      rgba(13, 17, 23, 0.74) 46%,
+      rgba(13, 17, 23, 0.3) 78%,
+      rgba(13, 17, 23, 0.08) 100%);
+  }
+}
+
 /* ---------------- session list ---------------- */
 .session-list { display: flex; flex-direction: column; gap: 8px; }
 .session-card {
