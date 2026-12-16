@@ -85,6 +85,22 @@
 
 * { box-sizing: border-box; }
 
+/*
+ * Keep the scrollbar's space reserved whether or not the page needs one.
+ *
+ * The three tabs are wildly different lengths — the pool is nineteen rows and
+ * the explainer is an essay, but Sessions is a handful of cards and fits on a
+ * screen without scrolling. So moving to Sessions removed the scrollbar, which
+ * widened the viewport by its own width, which re-centred the 760px column
+ * half a scrollbar to the right. The masthead band made it obvious: a
+ * photograph visibly stepping sideways on every other tap.
+ *
+ * It only shows up where scrollbars take space — Windows and Linux. macOS and
+ * iOS overlay theirs and never had the jump, which is also why browsers too
+ * old for `scrollbar-gutter` (Safari below 18.2) need no fallback here.
+ */
+html { scrollbar-gutter: stable; }
+
 body {
   margin: 0;
   background: var(--surface);

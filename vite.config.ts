@@ -23,5 +23,12 @@ export default defineConfig({
     globals: true,
     environment: "node",
     include: ["src/**/*.test.ts"],
+    // Vitest stubs CSS imports with an empty string by default, and that
+    // applies to `?raw` as well — so a test that reads the stylesheet silently
+    // asserts against "" and passes whatever the file says. A couple of rules
+    // in `dashboard.css` cannot be checked any other way, because jsdom does
+    // no layout: `scrollbar-gutter`, for one, which is load-bearing and
+    // invisible. Measured at no cost to the suite's runtime.
+    css: true,
   },
 });

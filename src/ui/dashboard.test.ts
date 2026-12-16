@@ -43,6 +43,7 @@ import analyticsPageSrc from "../analytics/page.ts?raw";
 // the chunk both pages load. It belongs in the boundary check for that reason.
 import configSrc from "../config.ts?raw";
 import pageHtml from "../../dashboard.html?raw";
+import dashboardCss from "../dashboard.css?raw";
 import type { PublicDb } from "../storage/publicRead.js";
 import type { Db, SetRecord } from "../core/types.js";
 
@@ -676,6 +677,15 @@ describe("the masthead band", () => {
       // ...and the eyebrow is said once, not twice.
       expect(document.querySelectorAll(".eyebrow")).toHaveLength(1);
     }
+  });
+
+  it("holds the scrollbar's space, so it does not step sideways between tabs", () => {
+    // Sessions is short enough not to scroll while the pool and the explainer
+    // are not, so moving to it used to remove the scrollbar, widen the
+    // viewport and re-centre the column — the band visibly jumping on every
+    // other tap. Layout cannot be measured in jsdom, so this guards the
+    // declaration that fixes it.
+    expect(dashboardCss).toMatch(/html\s*\{[^}]*scrollbar-gutter:\s*stable/);
   });
 
   it("is the same width on every tab", () => {
