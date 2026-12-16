@@ -25,6 +25,12 @@ import { starString } from "../core/stars.js";
 import { slugsFor } from "../share/slug.js";
 // Imported rather than hard-coded so Vite hashes them: the band is the heaviest
 // thing the page loads, and a hashed name is what lets it be cached forever.
+//
+// The cost is that **this module now only loads under Vite**. Plain Node — a
+// `tsx` script, say — cannot resolve a `.webp` import and fails outright. The
+// tests are fine (vitest is Vite) and `scripts/buildShare.ts` is fine because
+// it imports from `core/` and `share/` and never from here. Keep it that way:
+// a build script that reaches for this module will not run.
 import courtNarrow from "../../assets/home/court-800.webp";
 import courtWide from "../../assets/home/court-1600.webp";
 import type { PlayerId, RatingPoint, Standing } from "../core/types.js";
@@ -630,10 +636,15 @@ const footHtml = (model: DashboardModel): string =>
  * The masthead band: the pool's own photograph, with the eyebrow and a line on
  * top of it.
  *
- * Shown on **the pool and nowhere else**. It is a front door, and a front door
- * on every screen is a wall — a profile or a session page would carry a
- * two-hundred-pixel photograph above content somebody navigated to on purpose.
- * On those views the plain masthead stays.
+ * Shown on **the three tabs — the pool, sessions and how it works — and
+ * nowhere else**. Those are the top level of the site, so the band is simply
+ * what its masthead looks like, and it stays put as you move between them.
+ *
+ * A profile and a session page deliberately do not get it: they are reached by
+ * tapping something, they open with a back button, and a two-hundred-pixel
+ * photograph above content somebody navigated to on purpose is a wall rather
+ * than a welcome. That split is why `shell` exists at all — it wraps the tabs,
+ * and only the tabs.
  *
  * Served as `<img srcset>` rather than a CSS background on purpose: this is the
  * largest thing on the first screen, so it wants a real candidate set, a
@@ -657,13 +668,15 @@ const heroHtml = (): string =>
       </div>
     </header>`;
 
-const shell = (current: ViewName, model: DashboardModel, body: string, hero = false): string =>
-  `${
-    hero
-      ? heroHtml()
-      : `<header class="masthead"><div class="eyebrow">Sunday volleyball · Kraków</div></header>`
-  }
-   ${navHtml(current)}${body}${footHtml(model)}`;
+/**
+ * The frame every tab shares: the band, the nav, the body, the footer.
+ *
+ * Only the three tabs go through here. A profile and a session page build
+ * their own markup, which is what keeps the band off them without anyone
+ * having to remember a flag.
+ */
+const shell = (current: ViewName, model: DashboardModel, body: string): string =>
+  `${heroHtml()}${navHtml(current)}${body}${footHtml(model)}`;
 
 export function ladderViewHtml(model: DashboardModel): string {
   return `<div class="pool">${shell(
@@ -674,7 +687,6 @@ export function ladderViewHtml(model: DashboardModel): string {
       ${liveHtml(model)}
       ${ladderHtml(model)}
       <p class="foot">Tap anyone for their rating curve, badges and session history.</p>`,
-    true,
   )}</div>`;
 }
 
@@ -1069,7 +1081,11 @@ export function aboutViewHtml(model: DashboardModel): string {
       time the page loads — nothing is stored. So a mistyped score, once fixed, corrects the
       history as if it had never been wrong.</p>`;
 
-  return `<div class="pool prose">${shell("about", model, body)}</div>`;
+  // `.prose` wraps the ARTICLE, not the page. It caps the measure at 62
+  // characters, which is right for reading and wrong for the band — wrapping
+  // the whole view would make the photograph narrower on this tab than on the
+  // other two, and it would visibly jump as you moved between them.
+  return `<div class="pool">${shell("about", model, `<div class="prose">${body}</div>`)}</div>`;
 }
 
 /**

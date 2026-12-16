@@ -641,37 +641,54 @@ describe("the page itself", () => {
 describe("the masthead band", () => {
   const m = () => model(db([set(25, 20), set(20, 25)]));
 
-  it("puts the photograph across the top of the pool", () => {
-    document.body.innerHTML = ladderViewHtml(m());
-    const hero = document.querySelector(".hero");
-    expect(hero).not.toBeNull();
-    expect(hero?.querySelector(".hero-line")?.textContent).toBe("Even sides, every Sunday.");
-    expect(hero?.querySelector(".eyebrow")?.textContent).toContain("Kraków");
+  it("is across the top of all three tabs", () => {
+    const model_ = m();
+    for (const [name, html] of [
+      ["pool", ladderViewHtml(model_)],
+      ["sessions", sessionsViewHtml(model_)],
+      ["about", aboutViewHtml(model_)],
+    ] as const) {
+      document.body.innerHTML = html;
+      const hero = document.querySelector(".hero");
+      expect(hero, name).not.toBeNull();
+      expect(hero?.querySelector(".hero-line")?.textContent).toBe("Even sides, every Sunday.");
+      expect(hero?.querySelector(".eyebrow")?.textContent).toContain("Kraków");
+    }
   });
 
-  it("is on the pool and nowhere else", () => {
-    // A front door on every screen is a wall: a profile or a session page is
-    // somewhere you navigated to on purpose.
+  it("is not on a profile or a session, which are not tabs", () => {
+    // Those are reached by tapping something and open with a back button. A
+    // photograph above content somebody navigated to on purpose is a wall.
     const model_ = m();
-    for (const html of [
-      sessionsViewHtml(model_),
-      aboutViewHtml(model_),
-      sessionViewHtml(model_.sessions[0]!),
-      profileHtml(model_.rows[0]!),
-    ]) {
+    for (const [name, html] of [
+      ["session", sessionViewHtml(model_.sessions[0]!)],
+      ["profile", profileHtml(model_.rows[0]!)],
+    ] as const) {
       document.body.innerHTML = html;
-      expect(document.querySelector(".hero")).toBeNull();
+      expect(document.querySelector(".hero"), name).toBeNull();
     }
-    // Those views keep the plain masthead instead.
-    document.body.innerHTML = sessionsViewHtml(model_);
-    expect(document.querySelector(".masthead")).not.toBeNull();
   });
 
   it("replaces the plain masthead rather than stacking on top of it", () => {
-    document.body.innerHTML = ladderViewHtml(m());
-    expect(document.querySelectorAll(".masthead")).toHaveLength(0);
-    // ...and the eyebrow is said once, not twice.
-    expect(document.querySelectorAll(".eyebrow")).toHaveLength(1);
+    for (const html of [ladderViewHtml(m()), sessionsViewHtml(m()), aboutViewHtml(m())]) {
+      document.body.innerHTML = html;
+      expect(document.querySelectorAll(".masthead")).toHaveLength(0);
+      // ...and the eyebrow is said once, not twice.
+      expect(document.querySelectorAll(".eyebrow")).toHaveLength(1);
+    }
+  });
+
+  it("is the same width on every tab", () => {
+    // The explainer caps its measure at 62 characters for reading. If that cap
+    // wrapped the whole view, the band would be narrower on that tab and would
+    // visibly jump as you moved between them.
+    document.body.innerHTML = aboutViewHtml(m());
+    const prose = document.querySelector(".prose");
+    expect(prose).not.toBeNull();
+    expect(prose?.querySelector(".hero"), "the band must sit outside the measure").toBeNull();
+    expect(document.querySelector(".hero")).not.toBeNull();
+    // The article itself is still inside it.
+    expect(prose?.textContent).toContain("Why this is normally hard");
   });
 
   it("carries no caption, because the picture is not an argument", () => {
