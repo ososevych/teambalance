@@ -23,6 +23,10 @@ import {
 } from "../core/sessionSummary.js";
 import { starString } from "../core/stars.js";
 import { slugsFor } from "../share/slug.js";
+// Imported rather than hard-coded so Vite hashes them: the band is the heaviest
+// thing the page loads, and a hashed name is what lets it be cached forever.
+import courtNarrow from "../../assets/home/court-800.webp";
+import courtWide from "../../assets/home/court-1600.webp";
 import type { PlayerId, RatingPoint, Standing } from "../core/types.js";
 import { attendanceOf, derivePlayedWeeks, type PlayedWeek } from "../core/weeks.js";
 import { renderChart, runsOf } from "./chart.js";
@@ -572,8 +576,43 @@ const footHtml = (model: DashboardModel): string =>
   }</p>
   <p class="foot host">Hosting a session? <a href="./">Open the organizer app →</a></p>`;
 
-const shell = (current: ViewName, model: DashboardModel, body: string): string =>
-  `<header class="masthead"><div class="eyebrow">Sunday volleyball · Kraków</div></header>
+/**
+ * The masthead band: the pool's own photograph, with the eyebrow and a line on
+ * top of it.
+ *
+ * Shown on **the pool and nowhere else**. It is a front door, and a front door
+ * on every screen is a wall — a profile or a session page would carry a
+ * two-hundred-pixel photograph above content somebody navigated to on purpose.
+ * On those views the plain masthead stays.
+ *
+ * Served as `<img srcset>` rather than a CSS background on purpose: this is the
+ * largest thing on the first screen, so it wants a real candidate set, a
+ * `sizes` hint matching the 760px column, and `fetchpriority` — none of which a
+ * background image can be given.
+ *
+ * **The alt text is where the organizer is named.** The visible band carries no
+ * caption, so this is the only place the picture is described, and "Maria Sz.
+ * centre with the ball" is what it actually shows.
+ */
+const heroHtml = (): string =>
+  `<header class="hero">
+      <img class="hero-img" alt="Six of the pool on court in front of the net, Maria Sz. centre with the ball"
+        src="${courtNarrow}" srcset="${courtNarrow} 800w, ${courtWide} 1600w"
+        sizes="(max-width: 788px) 100vw, 760px"
+        width="1600" height="500" fetchpriority="high" decoding="async" />
+      <div class="hero-veil" aria-hidden="true"></div>
+      <div class="hero-copy">
+        <div class="eyebrow">Sunday volleyball · Kraków</div>
+        <p class="hero-line">Even sides, every Sunday.</p>
+      </div>
+    </header>`;
+
+const shell = (current: ViewName, model: DashboardModel, body: string, hero = false): string =>
+  `${
+    hero
+      ? heroHtml()
+      : `<header class="masthead"><div class="eyebrow">Sunday volleyball · Kraków</div></header>`
+  }
    ${navHtml(current)}${body}${footHtml(model)}`;
 
 export function ladderViewHtml(model: DashboardModel): string {
@@ -584,6 +623,7 @@ export function ladderViewHtml(model: DashboardModel): string {
       ${liveHtml(model)}
       ${ladderHtml(model)}
       <p class="foot">Tap anyone for their rating curve, badges and session history.</p>`,
+    true,
   )}</div>`;
 }
 

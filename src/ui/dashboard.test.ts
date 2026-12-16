@@ -581,6 +581,79 @@ describe("the page itself", () => {
   });
 });
 
+describe("the masthead band", () => {
+  const m = () => model(db([set(25, 20), set(20, 25)]));
+
+  it("puts the photograph across the top of the pool", () => {
+    document.body.innerHTML = ladderViewHtml(m());
+    const hero = document.querySelector(".hero");
+    expect(hero).not.toBeNull();
+    expect(hero?.querySelector(".hero-line")?.textContent).toBe("Even sides, every Sunday.");
+    expect(hero?.querySelector(".eyebrow")?.textContent).toContain("Kraków");
+  });
+
+  it("is on the pool and nowhere else", () => {
+    // A front door on every screen is a wall: a profile or a session page is
+    // somewhere you navigated to on purpose.
+    const model_ = m();
+    for (const html of [
+      sessionsViewHtml(model_),
+      aboutViewHtml(model_),
+      sessionViewHtml(model_.sessions[0]!),
+      profileHtml(model_.rows[0]!),
+    ]) {
+      document.body.innerHTML = html;
+      expect(document.querySelector(".hero")).toBeNull();
+    }
+    // Those views keep the plain masthead instead.
+    document.body.innerHTML = sessionsViewHtml(model_);
+    expect(document.querySelector(".masthead")).not.toBeNull();
+  });
+
+  it("replaces the plain masthead rather than stacking on top of it", () => {
+    document.body.innerHTML = ladderViewHtml(m());
+    expect(document.querySelectorAll(".masthead")).toHaveLength(0);
+    // ...and the eyebrow is said once, not twice.
+    expect(document.querySelectorAll(".eyebrow")).toHaveLength(1);
+  });
+
+  it("carries no caption, because the picture is not an argument", () => {
+    document.body.innerHTML = ladderViewHtml(m());
+    const text = (document.querySelector(".hero")?.textContent ?? "").replace(/\s+/g, " ");
+    expect(text).not.toContain("Teams redrawn");
+    expect(text).not.toContain("played every set");
+    expect(text).not.toContain("organiser");
+  });
+
+  it("names who is in the picture, in the alt text", () => {
+    // The band shows no caption, so this is the only place the photograph is
+    // described — and it has to describe what is actually there.
+    document.body.innerHTML = ladderViewHtml(m());
+    const alt = document.querySelector<HTMLImageElement>(".hero-img")?.alt ?? "";
+    expect(alt).toContain("Maria Sz.");
+    expect(alt).toContain("centre");
+    expect(alt.length).toBeGreaterThan(30);
+  });
+
+  it("offers both widths, with a sizes hint matching the column", () => {
+    document.body.innerHTML = ladderViewHtml(m());
+    const img = document.querySelector<HTMLImageElement>(".hero-img");
+    expect(img?.getAttribute("srcset")).toMatch(/800w/);
+    expect(img?.getAttribute("srcset")).toMatch(/1600w/);
+    // The content column is 760px, so a 100vw hint above it would pull the
+    // large candidate on every desktop.
+    expect(img?.getAttribute("sizes")).toContain("760px");
+  });
+
+  it("reserves its own height, so the ladder does not jump when the photo lands", () => {
+    document.body.innerHTML = ladderViewHtml(m());
+    const img = document.querySelector<HTMLImageElement>(".hero-img");
+    expect(img?.getAttribute("width")).toBe("1600");
+    expect(img?.getAttribute("height")).toBe("500");
+    expect(img?.getAttribute("fetchpriority")).toBe("high");
+  });
+});
+
 describe("telling the players what the page is", () => {
   const about = () => {
     document.body.innerHTML = aboutViewHtml(model(db([set(25, 10)])));
