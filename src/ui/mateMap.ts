@@ -175,17 +175,18 @@ export function renderMateMap(
   const reachX = W / 2 - 14;
   const reachY = H / 2 - 14;
 
-  // Arrange angles by win-rate descending (breaking ties by frequency) so hot
-  // winning duos naturally sweep cleanly along one side of the astrolabe and
-  // tougher pairings along the other, without spiral clumping.
+  // Arrange mates clockwise starting at 12 o'clock in descending order of
+  // frequency (closest / most played first), breaking equal set counts by
+  // higher win-rate together. This creates a smooth outward spiral that reads
+  // naturally around the clock.
   const angleOrder = shown
     .map((tie, i) => ({ i, tie }))
-    .sort((a, b) => b.tie.winRate - a.tie.winRate || b.tie.together - a.tie.together || a.i - b.i);
+    .sort((a, b) => b.tie.together - a.tie.together || b.tie.winRate - a.tie.winRate || a.i - b.i);
   const slotOf = new Map(angleOrder.map((entry, pos) => [entry.i, pos]));
   const angleOf = (i: number): number => {
     const n = shown.length;
     const pos = slotOf.get(i) ?? i;
-    return (pos / n) * Math.PI * 2 - Math.PI / 2 + 0.18;
+    return (pos / n) * Math.PI * 2 - Math.PI / 2;
   };
 
   const compact = W < 400;
