@@ -577,3 +577,185 @@ svg.week-chart { display: block; }
 .prose ul.plain { list-style: none; padding-left: 0; }
 .prose ul.plain li { padding-left: 14px; position: relative; }
 .prose ul.plain li::before { content: "·"; position: absolute; left: 2px; color: var(--ink-3); font-weight: 700; }
+
+/* ---------------- Polar Night Christmas theme (Dec 15 – Jan 15) ---------------- */
+:root[data-season="christmas"] {
+  --ink: #101b2e;
+  --ink-2: #445775;
+  --ink-3: #667b9c;
+  --surface: #f4f7fc;
+  --surface-2: #e9eff8;
+  --surface-3: #dce6f5;
+  --line: #c6d5ec;
+  --accent: #1f6fa8;
+  --accent-ink: #ffffff;
+  --curve: #13355c;
+  --win: #1d7a4c;
+  --loss: #c42b33;
+  --live: #b87e0a;
+  --live-bg: #fff7df;
+  --xmas-snow: #6ea3d8;
+  --xmas-santas: #c42b33;
+  --xmas-santas-soft: #fce6e5;
+  --xmas-elves: #1d7a4c;
+  --xmas-elves-soft: #e0f3e9;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-season="christmas"]:not([data-theme="light"]) {
+    --ink: #ecf2ff;
+    --ink-2: #9db0d4;
+    --ink-3: #768cb5;
+    --surface: #0a1020;
+    --surface-2: #111a31;
+    --surface-3: #182544;
+    --line: #263861;
+    --accent: #6cb8f5;
+    --accent-ink: #08101e;
+    --curve: #cbe3fc;
+    --win: #56cf92;
+    --loss: #f27b7f;
+    --live: #f5c34d;
+    --live-bg: #2a2210;
+    --xmas-snow: #ffffff;
+    --xmas-santas: #f27b7f;
+    --xmas-santas-soft: #3d191b;
+    --xmas-elves: #56cf92;
+    --xmas-elves-soft: #133322;
+  }
+}
+
+:root[data-season="christmas"][data-theme="dark"] {
+  --ink: #ecf2ff;
+  --ink-2: #9db0d4;
+  --ink-3: #768cb5;
+  --surface: #0a1020;
+  --surface-2: #111a31;
+  --surface-3: #182544;
+  --line: #263861;
+  --accent: #6cb8f5;
+  --accent-ink: #08101e;
+  --curve: #cbe3fc;
+  --win: #56cf92;
+  --loss: #f27b7f;
+  --live: #f5c34d;
+  --live-bg: #2a2210;
+  --xmas-snow: #ffffff;
+  --xmas-santas: #f27b7f;
+  --xmas-santas-soft: #3d191b;
+  --xmas-elves: #56cf92;
+  --xmas-elves-soft: #133322;
+}
+
+:root[data-season="christmas"] #dashboard {
+  position: relative;
+  z-index: 2;
+}
+
+:root[data-season="christmas"] .hero {
+  box-shadow: 0 0 0 1px rgba(108, 184, 245, 0.35), 0 10px 28px rgba(10, 22, 52, 0.22);
+  background: #0a1020 url("data:image/webp;base64,UklGRoQAAABXRUJQVlA4IHgAAAAQBACdASoUAAYAPtFUo0uoJKMhsAgBABoJYgCdMoADKHPIsbsy31bQAAD+5sXdjeLWUYZZ2ykvmhUYPW4jZSkC6bMfgQvoVFYOeignE8pibDeZlDZCkTJ0SfS8t4MnOkxe0dsFv2OQ+OF0d1UDHkUZChOi92MKAAA=") center/cover no-repeat;
+}
+
+:root[data-season="christmas"] .hero-veil {
+  background: linear-gradient(to right,
+    rgba(10, 20, 42, 0.92) 0%,
+    rgba(10, 20, 42, 0.56) 36%,
+    rgba(10, 20, 42, 0.12) 64%,
+    rgba(10, 20, 42, 0) 82%);
+}
+
+:root[data-season="christmas"] .hero .eyebrow { color: #ffd97d; }
+
+.hero-snowdrift {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 18px;
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Santas vs Elves team accents in session detail */
+:root[data-season="christmas"] .side.side-a { border-top: 3px solid var(--xmas-santas); }
+:root[data-season="christmas"] .side.side-b { border-top: 3px solid var(--xmas-elves); }
+:root[data-season="christmas"] .side.side-a .side-head .team {
+  color: var(--xmas-santas);
+  background: var(--xmas-santas-soft);
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+:root[data-season="christmas"] .side.side-b .side-head .team {
+  color: var(--xmas-elves);
+  background: var(--xmas-elves-soft);
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+/* Side-margin Polar Night backdrop & snow */
+.xmas-backdrop {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+}
+
+.xmas-snow {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.xmas-decor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: max(0px, calc(50% - 390px));
+  overflow: hidden;
+}
+.xmas-decor-left { left: 0; }
+.xmas-decor-right { right: 0; }
+.xmas-decor-svg { width: 100%; height: 100%; display: block; }
+
+@media (max-width: 860px) {
+  .xmas-decor { width: 28px; opacity: 0.45; }
+}
+
+.xmas-star {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes xmas-twinkle {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.92); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(.xmas-paused) .xmas-star-a { animation: xmas-twinkle 3.4s ease-in-out infinite; }
+  :root:not(.xmas-paused) .xmas-star-b { animation: xmas-twinkle 4.0s ease-in-out 1.2s infinite; }
+}
+
+.xmas-snow-toggle {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  z-index: 10;
+  appearance: none;
+  cursor: pointer;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font: 600 12px/1 var(--sans);
+  padding: 7px 11px;
+  border-radius: 999px;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 12%);
+}
+.xmas-snow-toggle:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+

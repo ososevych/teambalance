@@ -11,6 +11,10 @@ import {
 import { Store } from "./storage/store.js";
 import { mountApp } from "./ui/app.js";
 import { el, text } from "./ui/dom.js";
+import { applySeason, resolveSeason } from "./ui/season.js";
+
+const season = resolveSeason();
+applySeason(season);
 
 const app = document.getElementById("app");
 if (!app) throw new Error("missing #app");
@@ -122,7 +126,7 @@ async function boot(): Promise<void> {
     // Independent reads, so neither waits on the other. `loadAvatars` already
     // degrades to no photos on its own, so only the document can fail boot.
     const [store, avatars] = await Promise.all([Store.open(token), loadAvatars(token)]);
-    mountApp({ root: app!, store, avatars, token, onForgetToken: forgetToken });
+    mountApp({ root: app!, store, avatars, token, onForgetToken: forgetToken, season });
   } catch (error) {
     // Never fail quietly. An app that looks empty when it is actually broken is
     // the one thing that must not happen at the hall. And only a rejected

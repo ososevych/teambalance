@@ -29,6 +29,7 @@ import {
   setSeedStars,
   setsPlayedBy,
 } from "./roster.js";
+import { teamNames, type Season } from "./season.js";
 import {
   appendLineup,
   closeSession,
@@ -99,9 +100,11 @@ export interface MountOptions {
   avatars: Avatars;
   token: string;
   onForgetToken: () => void;
+  season?: Season;
 }
 
-export function mountApp({ root, store, avatars, token, onForgetToken }: MountOptions): void {
+export function mountApp({ root, store, avatars, token, onForgetToken, season = "normal" }: MountOptions): void {
+  const [teamA, teamB] = teamNames(season);
   const ui: UiState = {
     tab: "court",
     view: "session",
@@ -639,10 +642,10 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
     const chance = Math.round(100 * Math.max(expectedScore(strengthA, strengthB), expectedScore(strengthB, strengthA)));
     const verdict = even
       ? "even match"
-      : `${goldFavoured ? "Gold" : "Navy"} stronger · ${String(chance)}%`;
+      : `${goldFavoured ? teamA : teamB} stronger · ${String(chance)}%`;
 
     const court = el<HTMLElement>(`<div class="court"></div>`);
-    court.append(half(db, "Gold", lineup.sideA, lineup.sideB, session, moved, "side-gold", standings, goldFavoured));
+    court.append(half(db, teamA, lineup.sideA, lineup.sideB, session, moved, "side-gold", standings, goldFavoured));
     court.append(
       el(`<div class="net">
           <span class="sc">${String(ui.draft.a)} &ndash; ${String(ui.draft.b)}</span>
@@ -650,7 +653,7 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
             teams ${String(lineup.seq)} · ${String(played)} ${played === 1 ? "set" : "sets"}</span>
         </div>`),
     );
-    court.append(half(db, "Navy", lineup.sideB, lineup.sideA, session, moved, "side-navy", standings, navyFavoured));
+    court.append(half(db, teamB, lineup.sideB, lineup.sideA, session, moved, "side-navy", standings, navyFavoured));
     wrap.append(court);
 
     const sheet = el<HTMLElement>(`<div class="sheet"></div>`);
@@ -674,7 +677,7 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
       );
       return col;
     };
-    big.append(column("a", "Gold"), el(`<div class="muted num" style="align-self:center">&ndash;</div>`), column("b", "Navy"));
+    big.append(column("a", teamA), el(`<div class="muted num" style="align-self:center">&ndash;</div>`), column("b", teamB));
     sheet.append(big);
 
     const row = el<HTMLElement>(`<div class="row"></div>`);
@@ -807,7 +810,7 @@ export function mountApp({ root, store, avatars, token, onForgetToken }: MountOp
       for (const set of sets) {
         list.append(
           el(`<li><span class="sc">${String(set.sideA.points)}&ndash;${String(set.sideB.points)}</span>
-              <span class="who">${set.sideA.points > set.sideB.points ? "Gold" : "Navy"}</span></li>`),
+              <span class="who">${set.sideA.points > set.sideB.points ? teamA : teamB}</span></li>`),
         );
       }
       pad.append(card);
