@@ -264,6 +264,22 @@ describe("what the connection map encodes", () => {
     expect(nodes[2]!.querySelector(".mate-wr-text")?.textContent).toBe("38%");
   });
 
+  it("places teammates clockwise from 12 o'clock in descending order of frequency", () => {
+    const [W, H] = [660, 478];
+    const svg = parse(renderMateMap(ladder(6), subject, { width: W, height: H, count: 6 }).svg);
+    const marks = marksOf(svg);
+    // Angle clockwise from 12 o'clock in [0, 2π), shifted slightly so 12 o'clock
+    // doesn't wrap around 0/2π if nudged a degree left by separation.
+    const cwAngle = (m: Mark): number => {
+      const a = Math.atan2(m.disc.y - H / 2, m.disc.x - W / 2) + Math.PI / 2 + 0.25;
+      return ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    };
+    const angles = marks.map(cwAngle);
+    for (let i = 1; i < angles.length; i += 1) {
+      expect(angles[i]).toBeGreaterThan(angles[i - 1] as number);
+    }
+  });
+
   it("shows only as many mates as it was asked for", () => {
     const { shown, svg } = renderMateMap(ladder(10), subject, { width: 340, height: 420, count: 6 });
     expect(shown).toHaveLength(6);
