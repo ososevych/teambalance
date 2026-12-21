@@ -817,16 +817,16 @@ describe("who you play with, on the profile", () => {
     expect(row.mates.map((t) => t.id).filter((id) => id.startsWith("b"))).toEqual([]);
   });
 
-  it("names the closest mate and the sets behind it in the caption", () => {
+  it("names the closest mate, sets, and win-rate in the caption", () => {
     const m = model(db([set(25, 20), set(25, 12)]));
     const row = m.rows.find((r) => r.id === "a1")!;
     document.body.innerHTML = profileHtml(row);
     const text = (document.body.textContent ?? "").replace(/\s+/g, " ");
     expect(text).toContain("Who you play with");
-    expect(text).toMatch(/Nearest and brightest is who you have shared a side with most — Player A\d, 2 of your 2 sets/);
+    expect(text).toMatch(/Closer orbits mean you share a side more often — Player A\d, 2 of your 2 sets \(100% win\)/);
   });
 
-  it("draws the map into its host", () => {
+  it("draws the map and chemistry HUD into its host", () => {
     const m = model(db([set(25, 20), set(25, 12)]));
     const row = m.rows.find((r) => r.id === "a1")!;
     document.body.innerHTML = profileHtml(row);
@@ -834,8 +834,10 @@ describe("who you play with, on the profile", () => {
     mountMateMap(host, row);
     expect(host.querySelectorAll(".mate-node")).toHaveLength(5);
     expect(host.querySelector(".mate-ego-name")?.textContent).toBe("Player A1");
-    // Figures stay behind a tap: none is drawn into the resting view.
     expect(host.querySelectorAll(".mate-detail.on")).toHaveLength(0);
+    const hudText = document.querySelector("[data-mate-hud]")?.textContent ?? "";
+    expect(hudText).toContain("Most frequent:");
+    expect(hudText).toContain("Best win-rate:");
   });
 
   it("says there is nobody yet when no sets have been played", () => {

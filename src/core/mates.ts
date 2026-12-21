@@ -27,7 +27,7 @@ import type { Db, PlayerId } from "./types.js";
  *  map without the names colliding; a phone shows fewer still. */
 export const MATES_SHOWN = 10;
 
-/** One player's share of another's sets. */
+/** One player's share of another's sets, and how often they win together. */
 export interface MateTie {
   id: PlayerId;
   /** Sets the two were credited with on the same side. */
@@ -40,6 +40,10 @@ export interface MateTie {
    * statements are true. The profile always shows the subject's side of it.
    */
   share: number;
+  /** Sets the two won while sharing a side. */
+  won: number;
+  /** `won / together`, 0..1 (0 when `together === 0`). */
+  winRate: number;
 }
 
 /** Unordered pair key. Exported so a caller reading the map back agrees with
@@ -69,6 +73,27 @@ export function mateCounts(db: Db): Map<string, number> {
   return counts;
 }
 
+/**
+ * Every pair who have won a set on the same side, and how many sets they won
+ * together. Pure function of the set log, keyed by `pairKey`.
+ */
+export function mateWins(db: Db): Map<string, number> {
+  const wins = new Map<string, number>();
+  for (const session of db.sessions) {
+    for (const set of session.sets) {
+      if (set.sideA.points === set.sideB.points) continue;
+      const winningSide = set.sideA.points > set.sideB.points ? set.sideA.players : set.sideB.players;
+      for (let i = 0; i < winningSide.length; i += 1) {
+        for (let j = i + 1; j < winningSide.length; j += 1) {
+          const key = pairKey(winningSide[i] as PlayerId, winningSide[j] as PlayerId);
+          wins.set(key, (wins.get(key) ?? 0) + 1);
+        }
+      }
+    }
+  }
+  return wins;
+}
+
 /** Everyone a player has ever shared a side with. What "Well travelled" counts. */
 export function distinctMates(counts: Map<string, number>, id: PlayerId): Set<PlayerId> {
   const out = new Set<PlayerId>();
@@ -91,13 +116,21 @@ export function tiesFor(
   counts: Map<string, number>,
   id: PlayerId,
   setsPlayed: number,
+  wins?: Map<string, number>,
 ): MateTie[] {
   const ties: MateTie[] = [];
   for (const [key, together] of counts) {
     const [a, b] = key.split("|") as [PlayerId, PlayerId];
     const other = a === id ? b : b === id ? a : null;
     if (other === null) continue;
-    ties.push({ id: other, together, share: setsPlayed > 0 ? together / setsPlayed : 0 });
+    const won = wins?.get(key) ?? 0;
+    ties.push({
+      id: other,
+      together,
+      share: setsPlayed > 0 ? together / setsPlayed : 0,
+      won,
+      winRate: together > 0 ? won / together : 0,
+    });
   }
   return ties.sort((p, q) => q.together - p.together || p.id.localeCompare(q.id));
 }

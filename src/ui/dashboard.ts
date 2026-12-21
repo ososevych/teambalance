@@ -13,7 +13,7 @@ import {
   type BadgeKind,
   type PlayerAchievements,
 } from "../core/badges.js";
-import { MATES_SHOWN, mateCounts, tiesAmong, tiesFor } from "../core/mates.js";
+import { MATES_SHOWN, mateCounts, mateWins, tiesFor } from "../core/mates.js";
 import { effectiveStrength, expectedScore, mean, missingPlayers, onCourt } from "../core/rating.js";
 import { replayAll } from "../core/replay.js";
 import {
@@ -38,7 +38,7 @@ import courtChristmasWide from "../../assets/home/court-christmas-1600.webp";
 import type { PlayerId, RatingPoint, Standing } from "../core/types.js";
 import { attendanceOf, derivePlayedWeeks, type PlayedWeek } from "../core/weeks.js";
 import { renderChart, runsOf } from "./chart.js";
-import { mateMapFrame, renderMateMap, type MateMapTie } from "./mateMap.js";
+import { mateMapFrame, renderMateMap, winTierOf, type MateMapTie } from "./mateMap.js";
 import { teamNames, type Season } from "./season.js";
 import { renderWeekChart, weekLabel } from "./weekChart.js";
 import type { PublicDb } from "../storage/publicRead.js";
@@ -92,8 +92,6 @@ interface Row {
   achievements: PlayerAchievements;
   /** Closest mates, strongest first. Already trimmed to what a map can show. */
   mates: MateMapTie[];
-  /** Ties between those mates, so the map can show who clusters with whom. */
-  matePeers: Map<string, number>;
   /** Dense run of weeks from this player's first set to the latest in the log. */
   weeks: PlayedWeek[];
 }
@@ -244,6 +242,7 @@ export function buildModel(loaded: PublicDb): DashboardModel {
   // log for the whole pool, so they are derived once here rather than per
   // profile — a profile is opened far more often than the data changes.
   const ties = mateCounts(db);
+  const wins = mateWins(db);
   const playedWeeks = derivePlayedWeeks(db);
   // Whose profile the pool actually holds. A deactivated mate still shows on
   // the map but cannot be opened, because there is no row to open.
@@ -253,7 +252,7 @@ export function buildModel(loaded: PublicDb): DashboardModel {
     .filter((player) => player.active)
     .map((player) => {
       const curve = histories.get(player.id) ?? [];
-      const mates = tiesFor(ties, player.id, curve.length)
+      const mates = tiesFor(ties, player.id, curve.length, wins)
         .slice(0, MATES_SHOWN)
         .map((tie) => ({
           ...tie,
@@ -276,11 +275,6 @@ export function buildModel(loaded: PublicDb): DashboardModel {
         // Mates keep their names here, where the roster is in scope, so the
         // renderer never has to resolve an id.
         mates,
-        matePeers: tiesAmong(
-          ties,
-          mates.map((tie) => tie.id),
-          curve.length,
-        ),
         weeks: playedWeeks.get(player.id) ?? [],
       };
     })
@@ -557,12 +551,20 @@ function mateMapHtml(row: Row): string {
     return `<p class="empty">Nobody yet — this fills in from the first set played.</p>`;
   }
   const strongest = row.mates[0] as MateMapTie;
-  return `<div class="card map-card"><div class="map-host" data-mate-map></div></div>
-    <p class="foot">Nearest and brightest is who you have shared a side with most — ${esc(
+  const strongestWr = Math.round(strongest.winRate * 100);
+  return `<div class="map-legend" aria-hidden="true">
+      <span class="map-legend-item"><span class="map-dot win"></span>&gt;55% win</span>
+      <span class="map-legend-item"><span class="map-dot even"></span>~50%</span>
+      <span class="map-legend-item"><span class="map-dot loss"></span>&lt;45% win</span>
+    </div>
+    <div class="card map-card">
+      <div class="map-host" data-mate-map></div>
+      <div class="map-hud" data-mate-hud></div>
+    </div>
+    <p class="foot">Closer orbits mean you share a side more often — ${esc(
       strongest.name,
-    )}, ${String(strongest.together)} of your ${String(row.curve.length)} sets. Distance compares
-    your own mates against each other, so an even ring means a well-mixed pool.
-    Tap anyone to see their figures, then again to open them.</p>`;
+    )}, ${String(strongest.together)} of your ${String(row.curve.length)} sets (${String(strongestWr)}% win).
+    Ring and colour show your win-rate together. Tap anyone for details, then again to open them.</p>`;
 }
 
 /**
@@ -1244,14 +1246,15 @@ export function mountChart(host: HTMLElement, row: Row): void {
  */
 export function mountMateMap(host: HTMLElement, row: Row): void {
   if (row.mates.length === 0) return;
-  const available = Math.max(240, Math.min(host.clientWidth || 340, 520));
+  const available = Math.max(240, Math.min(host.clientWidth || 340, 660));
   // Ten labelled names do not fit a phone, so a narrow card shows six.
   const count = Math.min(available < 420 ? 6 : MATES_SHOWN, row.mates.length);
   const { width, height } = mateMapFrame(count, available);
-  const { svg } = renderMateMap(
+  const winsPlayed = row.curve.filter((point) => point.won).length;
+  const { svg, shown } = renderMateMap(
     row.mates,
-    { name: row.name, setsPlayed: row.curve.length },
-    { width, height, count, peers: row.matePeers },
+    { name: row.name, setsPlayed: row.curve.length, winsPlayed },
+    { width, height, count },
   );
   host.innerHTML = svg;
 
@@ -1259,12 +1262,53 @@ export function mountMateMap(host: HTMLElement, row: Row): void {
   if (!svgEl) return;
   const plates = svgEl.querySelectorAll("[data-detail]");
   const links = svgEl.querySelectorAll("[data-link]");
+  const nodes = svgEl.querySelectorAll("[data-mate]");
+  const hud = host.parentElement?.querySelector<HTMLElement>("[data-mate-hud]") ?? null;
+  const overallWr = row.curve.length > 0 ? winsPlayed / row.curve.length : 0;
+
+  const renderHud = (index: number | null): void => {
+    if (!hud) return;
+    const mate = index === null ? null : (shown[index] ?? null);
+    if (!mate) {
+      const mostFreq = shown[0] as MateMapTie;
+      const bestWin = [...shown].sort((a, b) => b.winRate - a.winRate || b.together - a.together)[0] as MateMapTie;
+      const bestLosses = Math.max(0, bestWin.together - bestWin.won);
+      const bestTier = winTierOf(bestWin.winRate);
+      hud.innerHTML = `<div class="map-hud-main">
+          <span><strong>Most frequent:</strong> ${esc(mostFreq.name)}
+            <span class="map-hud-stat">(${String(mostFreq.together)}/${String(row.curve.length)} · ${String(Math.round(mostFreq.share * 100))}%)</span></span>
+          <span>·</span>
+          <span><strong>Best win-rate:</strong> ${esc(bestWin.name)}
+            <span class="map-hud-stat tier-${bestTier}">(${String(bestWin.won)}W–${String(bestLosses)}L · ${String(Math.round(bestWin.winRate * 100))}%)</span></span>
+        </div>
+        <span class="map-hud-hint">Hover or tap a teammate</span>`;
+      return;
+    }
+    const losses = Math.max(0, mate.together - mate.won);
+    const sharePct = Math.round(mate.share * 100);
+    const wrPct = Math.round(mate.winRate * 100);
+    const tier = winTierOf(mate.winRate);
+    const lift = Math.round((mate.winRate - overallWr) * 100);
+    const liftText = lift > 0 ? `+${String(lift)}% vs avg` : lift < 0 ? `${String(lift)}% vs avg` : "at your avg";
+    const liftTier = lift > 0 ? "tier-win" : lift < 0 ? "tier-loss" : "";
+    hud.innerHTML = `<div class="map-hud-main">
+        <strong>${esc(mate.name)}</strong>
+        <span class="map-hud-stat">${String(mate.together)}/${String(row.curve.length)} sets (${String(sharePct)}%)</span>
+        <span>·</span>
+        <span class="map-hud-stat tier-${tier}">${String(mate.won)}W–${String(losses)}L (${String(wrPct)}% win)</span>
+        <span class="map-hud-lift ${liftTier}">${liftText}</span>
+      </div>
+      <span class="map-hud-hint">${mate.openable ? "Click or tap again to open →" : "Past player"}</span>`;
+  };
+
+  renderHud(null);
 
   /** Only one plate is ever open. */
   let open: number | null = null;
   const show = (index: number | null): void => {
     if (open === index) return;
     open = index;
+    svgEl.classList.toggle("has-focus", index !== null);
     plates.forEach((plate) => {
       const on = Number((plate as SVGElement).dataset.detail) === index;
       plate.classList.toggle("on", on);
@@ -1273,9 +1317,14 @@ export function mountMateMap(host: HTMLElement, row: Row): void {
       const on = Number((link as SVGElement).dataset.link) === index;
       link.classList.toggle("lit", on);
     });
+    nodes.forEach((node) => {
+      const on = Number((node as SVGElement).dataset.mate) === index;
+      node.classList.toggle("lit", on);
+    });
+    renderHud(index);
   };
 
-  svgEl.querySelectorAll("[data-mate]").forEach((node) => {
+  nodes.forEach((node) => {
     const index = Number((node as SVGElement).dataset.mate);
     node.addEventListener("pointerenter", (event) => {
       if ((event as PointerEvent).pointerType !== "mouse") return;

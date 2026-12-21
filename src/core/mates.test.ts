@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { distinctMates, mateCounts, tiesFor } from "./mates.js";
+import { distinctMates, mateCounts, mateWins, tiesFor } from "./mates.js";
 import type { Db, PlayerId, SetRecord } from "./types.js";
 
 const SIX_A = ["a1", "a2", "a3", "a4", "a5", "a6"];
@@ -129,5 +129,26 @@ describe("distinct mates", () => {
   it("is empty for a player who has not played", () => {
     const d = db([set(SIX_A, SIX_B)], [...SIX_A, ...SIX_B, "never"]);
     expect(distinctMates(mateCounts(d), "never").size).toBe(0);
+  });
+});
+
+describe("wins together", () => {
+  it("counts only sets where both players were on the winning side", () => {
+    const d = db([
+      set(SIX_A, SIX_B, 25, 18), // A wins
+      set(SIX_A, SIX_B, 20, 25), // B wins
+      set(SIX_A, SIX_B, 25, 22), // A wins
+    ]);
+    const counts = mateCounts(d);
+    const wins = mateWins(d);
+    const a1ToA2 = tiesFor(counts, "a1", 3, wins).find((t) => t.id === "a2")!;
+    expect(a1ToA2.together).toBe(3);
+    expect(a1ToA2.won).toBe(2);
+    expect(a1ToA2.winRate).toBeCloseTo(2 / 3, 6);
+
+    const b1ToB2 = tiesFor(counts, "b1", 3, wins).find((t) => t.id === "b2")!;
+    expect(b1ToB2.together).toBe(3);
+    expect(b1ToB2.won).toBe(1);
+    expect(b1ToB2.winRate).toBeCloseTo(1 / 3, 6);
   });
 });
