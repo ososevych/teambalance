@@ -395,10 +395,10 @@ export function mountApp({ root, store, avatars, token, onForgetToken, season = 
 
   /**
    * Pre-tick attendance from the Registration (the booking sheet): the first
-   * fourteen play — booked places, then reserves moving up. Runs by itself
+   * twelve play — booked places, then reserves moving up. Runs by itself
    * when a session is started and the link is saved; the button re-reads.
    *
-   * Everyone in the first fourteen gets ticked, so nobody silently takes a
+   * Everyone in the first twelve gets ticked, so nobody silently takes a
    * place from the next reserve: a newcomer is added to the pool at the
    * default starting level, and an inactive player is made active again. Until
    * 2026-12-08 nobody was ever added from here; the organizer asked for this
