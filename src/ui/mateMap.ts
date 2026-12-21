@@ -1,35 +1,24 @@
-import { pairKey, type MateTie } from "../core/mates.js";
+import type { MateTie } from "../core/mates.js";
 
 /**
- * The connection map: a player in the middle, their closest mates around them,
- * the strongest ties nearest and brightest.
+ * The Orbital Astrolabe connection map: a player at the core, their closest
+ * teammates orbiting around them.
  *
- * Rendered as inline SVG at a **measured pixel width**, the same choice
- * `chart.ts` makes and for the same reason: a scaled viewBox shrinks its own
- * type with it, and 11px type inside a 940-wide box lands at about 4px on a
- * phone. Everything here is in real pixels, so a label is the size it says.
+ * Rendered as inline SVG at a **measured pixel width**, so labels stay crisp
+ * and legible at real pixel sizes on both desktop and phones.
  *
  * ## What encodes what
  *
- * Tie strength drives distance from the centre, the link's width, and its
- * colour and glow. That is one magnitude on four channels rather than four
- * things to learn, and it is **sequential** — one hue, stepped by opacity over
- * the card, light to dark. Deliberately NOT the `--zone-*` ramp, which already
- * means star band on the rating chart; the same colours carrying a second
- * meaning on the same screen would be a collision.
+ * - **Frequency** (sets played together as a share of the subject's sets)
+ *   drives orbital proximity to the centre, curved filament thickness, and
+ *   avatar medallion size. Distance is relative across the mates shown so even
+ *   a well-mixed pool spreads cleanly across the orbits.
+ * - **Win-rate together** drives the circular progress ring around each avatar,
+ *   the floating percentage badge, and the filament/glow color tier
+ *   (winning >55%, balanced ~50%, tough <45%).
  *
- * Distance is **relative**: the strongest mate always sits innermost, however
- * strong that tie actually is. Without that, a pool the balancer is doing its
- * job on — everyone at a similar share — collapses into a featureless ring.
- * The cost is that distance is comparative rather than absolute, which is why
- * the exact figures are one tap away on every node.
- *
- * ## Why mutual pull
- *
- * Mates also pull on each other, so a group who always play together lands as
- * a visible clump rather than three unrelated spokes. That shape is the point:
- * it is what a pool with a stuck trio looks like, and the balancer exists to
- * break those up. A healthy pool draws an even ring.
+ * Peer-to-peer links between other teammates are intentionally omitted so the
+ * view stays breathable and focused on who *this* player plays and wins with.
  */
 
 export interface MateMapTie extends MateTie {
@@ -48,6 +37,8 @@ export interface MateMapSubject {
   name: string;
   /** Denominator behind every share, and the caption's own figure. */
   setsPlayed: number;
+  /** Sets the subject won overall, used for the core badge and HUD lift. */
+  winsPlayed?: number;
 }
 
 export interface MateMapOptions {
@@ -55,13 +46,6 @@ export interface MateMapOptions {
   height: number;
   /** How many mates to draw. Fewer on a narrow screen, where ten will not fit. */
   count: number;
-  /**
-   * Ties *between* the mates, keyed by `pairKey`, as a share of the subject's
-   * sets. This is what pulls a clique together — without it the layout can
-   * only know how close each mate is to the subject, which cannot tell an
-   * inseparable trio from three unrelated spokes.
-   */
-  peers?: Map<string, number>;
 }
 
 export interface RenderedMateMap {
@@ -71,29 +55,16 @@ export interface RenderedMateMap {
 }
 
 /**
- * The frame this many mates actually needs, capped to what is available.
+ * The frame this many mates needs, capped to what is available.
  *
- * The layout has an intrinsic size: ten labelled names want about 480x370, and
- * a frame larger than that is not a fuller picture, only a wider margin —
- * measured fill drops from 86% at 480 wide to 66% at 736. Three mates in a
- * frame built for ten used 34% of it. So the caller asks for the size the
- * content wants rather than handing over whatever the card happens to be, and
- * the card is left to shrink around it.
- *
- * Given the room it wants, 1.3:1 is where the measurements settle: a radial
- * layout cannot fill a long box, because the corners are unreachable by
- * construction. Squeezed narrower than that, the frame turns taller in
- * proportion — when there is no width to spread into, stacking downwards is
- * the only room left, and holding 1.3:1 on a phone left six 13-character
- * names with nowhere to go.
+ * Scales from compact phone widths up to a generous 660px astrolabe on desktop
+ * so avatar medallions, progress rings, and name plates have crisp breathing
+ * room without overflowing the 760px dashboard column.
  */
 export function mateMapFrame(count: number, available: number): { width: number; height: number } {
-  // The floor is the subject's own disc and its two lines of text plus one
-  // ring around them. Below that the frame is too small to compose at all,
-  // however few mates there are.
-  const wanted = Math.max(300, 220 + count * 26);
+  const wanted = Math.max(320, 320 + count * 34);
   const width = Math.min(available, wanted);
-  const ratio = Math.max(0.9, 1.3 * Math.min(1, width / wanted));
+  const ratio = Math.max(0.86, 1.38 * Math.min(1, width / wanted));
   return { width, height: Math.round(width / ratio) };
 }
 
@@ -111,41 +82,21 @@ const initialsOf = (name: string): string =>
 /**
  * Type sizes and the per-character widths the layout estimates from.
  *
- * SVG has no cheap synchronous text metric and the layout has to settle before
- * anything is in the document, so these are estimates — calibrated to the two
- * faces at these sizes, and deliberately a shade generous, because the failure
- * that matters is two labels touching rather than a little extra air.
- *
- * The sizes are written into the elements inline rather than left to the
- * stylesheet **on purpose**. The whole no-overlap guarantee rests on the
- * estimate matching what is actually drawn, and a font-size living in a CSS
- * file is a font-size somebody will change without knowing a solver depends on
- * it. One number, one place.
+ * Written inline on the SVG elements so the collision solver and the painted
+ * type always agree.
  */
 const NAME_PX = 11;
 const META_PX = 10;
-const widthOfName = (text: string): number => text.length * 6.25 + 6;
-const widthOfMeta = (text: string): number => text.length * 5.9 + 14;
+const widthOfName = (text: string): number => text.length * 6.25 + 8;
+const widthOfMeta = (text: string): number => text.length * 5.8 + 16;
 
-/**
- * Longest name the map will draw, in characters.
- *
- * Not cosmetic. Ten labels this wide is already most of the room a desktop
- * card has, and past it the layout becomes genuinely infeasible rather than
- * merely tight — there is no arrangement of ten 170px labels inside a 520px
- * frame, so the solver would run out of passes with two of them still
- * touching. Bounding the input is the fix; a cleverer solver cannot create
- * space that is not there.
- */
+/** Longest name the map will draw, in characters. */
 const NAME_MAX = 14;
 
 /**
  * The name as the map draws it, abbreviated when it has to be.
  *
- * "Aleksandra Pietrzykowska" becomes "Aleksandra P." — which is how the roster
- * writes most names anyway, so this usually changes nothing. The full name is
- * always in the node's `<title>` and `aria-label`, so nothing is lost, only
- * shortened.
+ * Full names stay in `<title>` and `aria-label`.
  */
 export function shortName(name: string): string {
   const trimmed = name.trim();
@@ -157,13 +108,16 @@ export function shortName(name: string): string {
     const abbreviated = `${head} ${next.slice(0, 1).toUpperCase()}.`;
     if (abbreviated.length <= NAME_MAX) return abbreviated;
   }
-  // One very long word, or a first name already past the limit.
   return `${head.slice(0, NAME_MAX - 1)}…`;
 }
 
-/** Five steps of one hue. Index 0 is the faintest tie, 4 the strongest. */
-const STEPS = [0.22, 0.38, 0.56, 0.76, 1] as const;
-const stepOf = (t: number): number => Math.min(4, Math.max(0, Math.round(t * 4)));
+export type WinTier = "win" | "even" | "loss";
+
+export function winTierOf(winRate: number): WinTier {
+  if (winRate >= 0.56) return "win";
+  if (winRate >= 0.45) return "even";
+  return "loss";
+}
 
 interface Box {
   x: number;
@@ -176,13 +130,18 @@ interface Box {
 
 interface Node extends Box {
   tie: MateMapTie;
-  /** Strength relative to the strongest tie shown, 0..1. */
+  /** Frequency strength relative to the mates shown, 0..1. */
   t: number;
+  /** Avatar disc radius. */
   r: number;
-  /** The name as drawn — abbreviated if the full one is too wide. */
+  /** Win-rate color tier. */
+  tier: WinTier;
+  /** Drawn name (shortened if needed). */
   label: string;
+  /** Detailed figure string revealed on hover/tap/focus. */
   meta: string;
-  /** Where strength says this node belongs, before anything is separated. */
+  /** Compact win-rate percentage label (e.g. "89%"). */
+  winPct: string;
   anchorX: number;
   anchorY: number;
 }
@@ -206,144 +165,76 @@ export function renderMateMap(
     };
   }
 
-  /*
-   * Radius spans the range of shares actually present, not the distance from
-   * zero.
-   *
-   * Dividing by the strongest tie looks equivalent and is not. The shares in a
-   * well-mixed pool are all similar — which is the balancer succeeding — and
-   * against the maximum they all come out near 1, so every node lands on the
-   * inner edge in a tight ring with the whole frame empty around it. Measured
-   * across the range, the weakest is always at the rim and the strongest
-   * always at the hole, so the radial range is fully used however compressed
-   * the underlying numbers are.
-   *
-   * When the shares really are identical there is nothing for radius to say,
-   * so they sit together at a settled middle distance rather than being
-   * stretched apart by noise.
-   */
-  const peersOf = options.peers ?? new Map<string, number>();
-  const between = (a: MateMapTie, b: MateMapTie): number => peersOf.get(pairKey(a.id, b.id)) ?? 0;
-
   const shares = shown.map((tie) => tie.share);
   const hi = Math.max(...shares);
   const lo = Math.min(...shares);
-  const FLAT = 0.6;
+  const FLAT = 0.56;
   const outwardness = (share: number): number =>
     hi - lo < 1e-6 ? FLAT : Math.pow((hi - share) / (hi - lo), 0.85);
 
-  /*
-   * Reach is per AXIS, not a single radius.
-   *
-   * A circle sized by `min(W, H)` fits inside the frame and wastes everything
-   * outside it: on an 860x460 card that left 218px of margin on one side and
-   * 245px on the other, using 38% of the area — the map read as a small round
-   * thing adrift in a wide box. Separate horizontal and vertical reach makes a
-   * landscape card spread sideways and a portrait one spread down, so the
-   * shape of the layout follows the shape of the space.
-   *
-   * The consequence to be honest about: equal ties now sit on a common
-   * ELLIPSE rather than a common circle, so two of them can be different
-   * numbers of pixels from the centre. What the geometry encodes is the
-   * fraction of the way out to the rim, which is what the eye reads anyway on
-   * a non-square frame, and the exact figures are a tap away regardless.
-   */
-  const reachX = W / 2 - 4;
-  const reachY = H / 2 - 4;
+  const reachX = W / 2 - 14;
+  const reachY = H / 2 - 14;
 
-  /*
-   * Angle comes from WHO PLAYS WITH WHOM; radius comes from strength.
-   *
-   * Splitting the two is what lets the chart say two things at once. The
-   * mates are walked greedily — start at the strongest tie, then repeatedly
-   * take whoever plays most with the last one placed — and that order is laid
-   * out evenly round the circle, so a clique ends up angularly adjacent and
-   * reads as a clump while each member keeps the distance its own tie earned.
-   *
-   * It also fixes the frame. Assigning angles in STRENGTH order ties radius to
-   * direction and draws a spiral: one side bulges while the other tucks in,
-   * 64px of margin against 127px. A clique walk is unrelated to strength, so
-   * the correlation disappears as a side effect.
-   *
-   * With no peer information to walk, there is nothing to cluster by, and the
-   * golden angle is the fallback: successive ranks land nowhere near each
-   * other, which is the standard way to fill an annulus evenly.
-   */
-  const GOLDEN = Math.PI * (3 - Math.sqrt(5));
-
-  const angleOf = (() => {
+  // Arrange angles by win-rate descending (breaking ties by frequency) so hot
+  // winning duos naturally sweep cleanly along one side of the astrolabe and
+  // tougher pairings along the other, without spiral clumping.
+  const angleOrder = shown
+    .map((tie, i) => ({ i, tie }))
+    .sort((a, b) => b.tie.winRate - a.tie.winRate || b.tie.together - a.tie.together || a.i - b.i);
+  const slotOf = new Map(angleOrder.map((entry, pos) => [entry.i, pos]));
+  const angleOf = (i: number): number => {
     const n = shown.length;
-    if (peersOf.size === 0 || n < 3) {
-      return (i: number): number => i * GOLDEN - Math.PI / 2;
-    }
-    const remaining = shown.map((_, i) => i).slice(1);
-    const walk = [0];
-    while (remaining.length > 0) {
-      const last = shown[walk[walk.length - 1] as number] as MateMapTie;
-      let pick = 0;
-      let strongest = -1;
-      remaining.forEach((candidate, at) => {
-        const w = peersOf.get(pairKey(last.id, (shown[candidate] as MateMapTie).id)) ?? 0;
-        if (w > strongest) {
-          strongest = w;
-          pick = at;
-        }
-      });
-      walk.push(remaining.splice(pick, 1)[0] as number);
-    }
-    /** Where each mate sits in the walk, so angles follow the clustering. */
-    const slot = new Map(walk.map((node, position) => [node, position]));
-    return (i: number): number => ((slot.get(i) ?? i) / n) * Math.PI * 2 - Math.PI / 2;
-  })();
+    const pos = slotOf.get(i) ?? i;
+    return (pos / n) * Math.PI * 2 - Math.PI / 2 + 0.18;
+  };
 
+  const compact = W < 400;
+  const egoR = compact ? 24 : 28;
   const egoMeta = `${String(subject.setsPlayed)} ${subject.setsPlayed === 1 ? "set" : "sets"}`;
+  const overallWinPct =
+    subject.winsPlayed !== undefined && subject.setsPlayed > 0
+      ? `${String(Math.round((subject.winsPlayed / subject.setsPlayed) * 100))}% avg`
+      : egoMeta;
+
   const ego: Box = {
     x: cx,
     y: cy,
     fixed: true,
-    halfW: Math.max(30, widthOfName(subject.name) / 2, widthOfMeta(egoMeta) / 2) + 6,
-    top: 32,
-    bot: 62,
+    halfW: Math.max(egoR + 10, widthOfName(subject.name) / 2 + 4),
+    top: egoR + 12,
+    bot: egoR + 34,
   };
 
-  /*
-   * The hole in the middle is sized to what it has to clear — the subject's
-   * disc and its two lines of text — and not to a fraction of the reach.
-   *
-   * As a fraction it inherited the frame's shape, so on a wide card the
-   * nearest mate sat 179px out horizontally to clear a disc 46px wide: a broad
-   * empty ring around the centre that made the whole map look sparse. Measured
-   * against the thing it is avoiding, the hole is as small as it can be and
-   * the ties that matter most sit closest to the person they belong to.
-   */
-  const innerX = ego.halfW + 46;
-  const innerY = ego.bot + 26;
+  const innerX = Math.min(reachX * 0.58, ego.halfW + (compact ? 26 : 44));
+  const innerY = Math.min(reachY * 0.58, ego.bot + (compact ? 14 : 22));
 
   const nodes: Node[] = shown.map((tie, i) => {
-    // 1 at the strongest tie shown, 0 at the weakest: what drives disc size,
-    // link weight and colour step. Radius uses `out`, its complement.
     const out = outwardness(tie.share);
     const t = 1 - out;
-    const r = 9 + t * 7;
-    const meta = `${String(tie.together)} ${tie.together === 1 ? "set" : "sets"} · ${String(Math.round(tie.share * 100))}%`;
+    const r = compact ? 12 + t * 4.5 : 14 + t * 6;
+    const losses = Math.max(0, tie.together - tie.won);
+    const sharePct = Math.round(tie.share * 100);
+    const wrPct = Math.round(tie.winRate * 100);
+    const setWord = tie.together === 1 ? "set" : "sets";
+    const meta = `${String(tie.together)} ${setWord} (${String(sharePct)}%) · ${String(tie.won)}W–${String(losses)}L (${String(wrPct)}%)`;
     const angle = angleOf(i);
     const anchorX = cx + Math.cos(angle) * (innerX + (reachX - innerX) * out);
     const anchorY = cy + Math.sin(angle) * (innerY + (reachY - innerY) * out);
     const label = shortName(tie.name);
+    const badgeReach = r + 18;
     return {
       tie,
       t,
       r,
+      tier: winTierOf(tie.winRate),
       label,
       meta,
+      winPct: `${String(wrPct)}%`,
       anchorX,
       anchorY,
-      // Sized to the disc and the NAME. The figures are revealed on demand and
-      // carry their own plate, so reserving room for them would spread the
-      // resting layout out for nothing.
-      halfW: Math.max(r, widthOfName(label) / 2) + 6,
-      top: r + 4,
-      bot: r + 17,
+      halfW: Math.max(badgeReach, widthOfName(label) / 2 + 4),
+      top: r + 10,
+      bot: r + 21,
       x: anchorX,
       y: anchorY,
     };
@@ -354,31 +245,21 @@ export function renderMateMap(
     b.y = Math.max(b.top + 4, Math.min(H - b.bot - 4, b.y));
   };
 
-  /**
-   * Push two overlapping label boxes apart.
-   *
-   * Preference is the axis of least penetration — the smaller correction, so
-   * the layout settles rather than oscillating. But a box pinned against the
-   * frame cannot move that way: the clamp undoes the push every pass and the
-   * pair stalls, still overlapping. So each axis is tried only if the frame can
-   * absorb it, cheaper first, and the whole move goes to whichever box is free
-   * when the other is pinned.
-   */
   const shove = (
-    lo: Box,
-    hi: Box,
+    loBox: Box,
+    hiBox: Box,
     gap: number,
     axis: "x" | "y",
     loEdge: (b: Box) => number,
     hiEdge: (b: Box) => number,
   ): boolean => {
     const d = gap / 2 + 0.5;
-    const dLo = lo.fixed === true ? 0 : hi.fixed === true ? d * 2 : d;
-    const dHi = hi.fixed === true ? 0 : lo.fixed === true ? d * 2 : d;
-    if (lo.fixed !== true && lo[axis] - dLo < loEdge(lo)) return false;
-    if (hi.fixed !== true && hi[axis] + dHi > hiEdge(hi)) return false;
-    lo[axis] -= dLo;
-    hi[axis] += dHi;
+    const dLo = loBox.fixed === true ? 0 : hiBox.fixed === true ? d * 2 : d;
+    const dHi = hiBox.fixed === true ? 0 : loBox.fixed === true ? d * 2 : d;
+    if (loBox.fixed !== true && loBox[axis] - dLo < loEdge(loBox)) return false;
+    if (hiBox.fixed !== true && hiBox[axis] + dHi > hiEdge(hiBox)) return false;
+    loBox[axis] -= dLo;
+    hiBox[axis] += dHi;
     return true;
   };
 
@@ -401,8 +282,6 @@ export function renderMateMap(
       if (onX()) return true;
     }
 
-    // Both axes pinned: nudge whichever box is free so a stalled pair drifts
-    // apart over successive passes instead of sitting on top of each other.
     const free = a.fixed === true ? b : a;
     const other = a.fixed === true ? a : b;
     free.y += (free.y <= other.y ? -1 : 1) * 4;
@@ -410,54 +289,20 @@ export function renderMateMap(
     return true;
   };
 
-
-  // Phase one: soft forces place each node roughly where it belongs.
-  for (let step = 0; step < 420; step += 1) {
+  // Phase one: soft orbital gravity pulls each node toward its target shell
+  // while keeping mates evenly spaced.
+  for (let step = 0; step < 360; step += 1) {
     for (const p of nodes) {
-      let fx = 0;
-      let fy = 0;
-      // Toward where strength says it belongs. A pull to a POINT rather than
-      // to a distance from the centre, because the target now lies on an
-      // ellipse and a scalar radius cannot express one.
-      fx += (p.anchorX - p.x) * 0.09;
-      fy += (p.anchorY - p.y) * 0.09;
-
-      // The radial direction here, used to keep the clumping force off it.
-      const rlx = p.x - cx;
-      const rly = p.y - cy;
-      const rl = Math.hypot(rlx, rly) || 1;
-      const ux = rlx / rl;
-      const uy = rly / rl;
+      let fx = (p.anchorX - p.x) * 0.11;
+      let fy = (p.anchorY - p.y) * 0.11;
       for (const q of nodes) {
         if (q === p) continue;
         const ex = p.x - q.x;
         const ey = p.y - q.y;
         const ed = Math.hypot(ex, ey) || 1;
         const need = p.halfW + q.halfW;
-        fx += (ex / ed) * ((need * need * 0.5) / (ed * ed)) * 2.4;
-        fy += (ey / ed) * ((need * need * 0.5) / (ed * ed)) * 2.4;
-        /*
-         * Clique attraction, TANGENTIALLY only.
-         *
-         * Radius carries tie strength and angle carries nothing, so clustering
-         * belongs on the angle: clique members slide round towards each other
-         * and keep the distance their own strength earned. Pulling along the
-         * straight line between them instead drags both inward, and in a pool
-         * with as many inseparable pairs as this one that collapsed the entire
-         * map into a mid-band — the weakest tie sat 0.65 of the way out when
-         * it should have been at the rim, so half the frame went unused and
-         * radius stopped meaning anything.
-         */
-        const w = between(p.tie, q.tie);
-        if (w > 0) {
-          let ax = -(ex / ed);
-          let ay = -(ey / ed);
-          const radial = ax * ux + ay * uy;
-          ax -= radial * ux;
-          ay -= radial * uy;
-          fx += ax * w * 3.2;
-          fy += ay * w * 3.2;
-        }
+        fx += (ex / ed) * ((need * need * 0.45) / (ed * ed)) * 2.2;
+        fy += (ey / ed) * ((need * need * 0.45) / (ed * ed)) * 2.2;
       }
       p.x += fx * 0.1;
       p.y += fy * 0.1;
@@ -471,9 +316,8 @@ export function renderMateMap(
     }
   }
 
-  // Phase two: hard separation only, and nothing after it, so the guarantee
-  // that no two labels overlap cannot be undone by a later force.
-  for (let pass = 0; pass < 400; pass += 1) {
+  // Phase two: hard separation pass so no two discs or labels ever overlap.
+  for (let pass = 0; pass < 420; pass += 1) {
     let hit = false;
     for (let i = 0; i < nodes.length; i += 1) {
       if (separate(ego, nodes[i] as Node)) hit = true;
@@ -487,79 +331,121 @@ export function renderMateMap(
 
   const one = (v: number): string => v.toFixed(1);
 
-  const links = nodes
-    .map((p, i) => {
-      const stepped = STEPS[stepOf(p.t)] as number;
-      const w = 1 + p.t * 4.5;
-      const len = Math.hypot(p.x - cx, p.y - cy) * 1.1;
-      return `<path class="mate-link" data-link="${String(i)}" d="M${one(cx)},${one(cy)} L${one(p.x)},${one(p.y)}"
-        stroke-width="${one(w)}"
-        style="--tie:${stepped.toFixed(2)};--len:${String(Math.round(len))};--d:${(i * 0.06).toFixed(2)}s;--glow:${one(1 + p.t * 7)}px"/>`;
+  // Three concentric elliptical orbit shells marking frequency bands.
+  const orbitSpecs = [
+    { frac: 0.18, label: compact ? "" : "Frequent" },
+    { frac: 0.56, label: compact ? "" : "Regular" },
+    { frac: 0.94, label: compact ? "" : "Occasional" },
+  ];
+  const orbits = orbitSpecs
+    .map(({ frac, label }) => {
+      const rx = innerX + (reachX - innerX) * frac;
+      const ry = innerY + (reachY - innerY) * frac;
+      return `<ellipse class="mate-orbit" cx="${one(cx)}" cy="${one(cy)}" rx="${one(rx)}" ry="${one(ry)}" fill="none"/>${
+        label
+          ? `<text class="mate-orbit-label" x="${one(cx + rx - 5)}" y="${one(cy - 5)}" text-anchor="end">${label}</text>`
+          : ""
+      }`;
     })
     .join("");
 
-  // Ties among the mates themselves, drawn thin and recessive: they are the
-  // context that makes a clump legible as a clump, not the subject of the
-  // chart. Below the threshold they are noise, so they are left out.
-  const peerLines = nodes
-    .flatMap((p, i) =>
-      nodes.slice(i + 1).map((q) => {
-        const w = between(p.tie, q.tie);
-        if (w < 0.25) return "";
-        return `<line class="mate-peer" x1="${one(p.x)}" y1="${one(p.y)}" x2="${one(q.x)}" y2="${one(q.y)}" stroke-width="${one(0.5 + w * 1.6)}"/>`;
-      }),
-    )
+  // Curved gravitational arcs from subject core to each teammate.
+  const links = nodes
+    .map((p, i) => {
+      const sw = 1.5 + p.t * 3.8;
+      const perpX = -(p.y - cy) * 0.12;
+      const perpY = (p.x - cx) * 0.12;
+      const qx = (cx + p.x) / 2 + perpX;
+      const qy = (cy + p.y) / 2 + perpY;
+      const d = `M${one(cx)},${one(cy)} Q${one(qx)},${one(qy)} ${one(p.x)},${one(p.y)}`;
+      const len = Math.hypot(p.x - cx, p.y - cy) * 1.15;
+      const delay = (i * 0.05).toFixed(2);
+      return `<g class="mate-link-group tier-${p.tier}" data-link="${String(i)}">
+          <path class="mate-link-aura" d="${d}" fill="none" stroke-width="${one(sw + 5)}" style="--tie:${(0.08 + p.t * 0.1).toFixed(2)}"/>
+          <path class="mate-link" data-link-path="${String(i)}" d="${d}" fill="none" stroke-width="${one(sw)}"
+            style="--tie:${(0.38 + p.t * 0.56).toFixed(2)};--len:${String(Math.round(len))};--d:${delay}s"/>
+        </g>`;
+    })
     .join("");
 
+  // Avatar medallions with circular win-rate progress rings and floating win% pills.
   const discs = nodes
-    .map(
-      (p, i) =>
-        `<g class="mate-node${p.tie.openable ? " openable" : ""}" data-mate="${String(i)}"${
-          p.tie.openable ? ` data-player="${esc(p.tie.id)}"` : ""
-        } tabindex="0" role="${p.tie.openable ? "button" : "img"}"
-           aria-label="${esc(
-             p.tie.openable
-               ? `Open ${p.tie.name} — ${p.meta} of your sets together`
-               : `${p.tie.name}, ${p.meta} of your sets together`,
-           )}"
-           style="--d:${(i * 0.06 + 0.25).toFixed(2)}s">
-          <title>${esc(`${p.tie.name} — ${p.meta}`)}</title>
-          <circle class="mate-disc" cx="${one(p.x)}" cy="${one(p.y)}" r="${one(p.r)}" style="--tie:${(STEPS[stepOf(p.t)] as number).toFixed(2)}"/>
-          <text class="mate-name" x="${one(p.x)}" y="${one(p.y + p.r + 13)}" text-anchor="middle" style="font-size:${String(NAME_PX)}px">${esc(p.label)}</text>
-          <circle class="mate-hit" fill="transparent" cx="${one(p.x)}" cy="${one(p.y)}" r="${one(Math.max(22, p.r + 13))}"/>
-        </g>`,
-    )
+    .map((p, i) => {
+      const ringR = p.r + 3.4;
+      const circ = 2 * Math.PI * ringR;
+      const winDash = circ * p.tie.winRate;
+      const badgeW = p.winPct.length >= 4 ? 34 : 28;
+      const badgeX = Math.min(W - badgeW - 2, p.x + p.r - 8);
+      const badgeY = Math.max(2, p.y - p.r - 7);
+      const nameW = widthOfName(p.label);
+      const delay = (i * 0.05 + 0.2).toFixed(2);
+      return `<g class="mate-node tier-${p.tier}${p.tie.openable ? " openable" : ""}" data-mate="${String(i)}"${
+        p.tie.openable ? ` data-player="${esc(p.tie.id)}"` : ""
+      } tabindex="0" role="${p.tie.openable ? "button" : "img"}"
+         aria-label="${esc(
+           p.tie.openable
+             ? `Open ${p.tie.name} — ${p.meta} together`
+             : `${p.tie.name}, ${p.meta} together`,
+         )}"
+         style="--d:${delay}s">
+        <title>${esc(`${p.tie.name} — ${p.meta}`)}</title>
+        <circle class="mate-halo" cx="${one(p.x)}" cy="${one(p.y)}" r="${one(p.r + 6.5)}"/>
+        <circle class="mate-ring-track" cx="${one(p.x)}" cy="${one(p.y)}" r="${one(ringR)}" fill="none"/>
+        <circle class="mate-ring" cx="${one(p.x)}" cy="${one(p.y)}" r="${one(ringR)}" fill="none"
+          stroke-dasharray="${one(winDash)} ${one(circ)}"
+          transform="rotate(-90 ${one(p.x)} ${one(p.y)})"/>
+        <circle class="mate-disc" cx="${one(p.x)}" cy="${one(p.y)}" r="${one(p.r)}"/>
+        <text class="mate-initials" x="${one(p.x)}" y="${one(p.y + 3.8)}" text-anchor="middle">${esc(initialsOf(p.tie.name))}</text>
+        <rect class="mate-wr-pill" x="${one(badgeX)}" y="${one(badgeY)}" width="${String(badgeW)}" height="14" rx="7"/>
+        <text class="mate-wr-text" x="${one(badgeX + badgeW / 2)}" y="${one(badgeY + 10.2)}" text-anchor="middle">${esc(p.winPct)}</text>
+        <rect class="mate-name-bg" x="${one(p.x - nameW / 2)}" y="${one(p.y + p.r + 5)}" width="${one(nameW)}" height="16" rx="6"/>
+        <text class="mate-name" x="${one(p.x)}" y="${one(p.y + p.r + 16)}" text-anchor="middle" style="font-size:${String(NAME_PX)}px">${esc(p.label)}</text>
+        <circle class="mate-hit" fill="transparent" cx="${one(p.x)}" cy="${one(p.y)}" r="${one(Math.max(22, p.r + 14))}"/>
+      </g>`;
+    })
     .join("");
 
-  // Figure plates, in their own layer so an open one is never painted under a
-  // disc. Below the name, flipped above when the frame runs out, nudged
-  // sideways rather than allowed to hang off the edge.
+  // Figure plates revealed on hover/tap/focus, clamped inside the frame.
   const plates = nodes
     .map((p, i) => {
-      const w = widthOfMeta(p.meta);
-      const h = 19;
-      let y = p.y + p.r + 19;
-      if (y + h > H - 2) y = p.y - p.r - 6 - h;
-      const x = Math.max(2, Math.min(W - w - 2, p.x - w / 2));
-      return `<g class="mate-detail" data-detail="${String(i)}" aria-hidden="true">
-        <rect x="${one(x)}" y="${one(y)}" width="${one(w)}" height="${String(h)}" rx="6"/>
-        <text x="${one(x + w / 2)}" y="${one(y + 13.2)}" text-anchor="middle" style="font-size:${String(META_PX)}px">${esc(p.meta)}</text>
+      const w = Math.min(W - 8, widthOfMeta(p.meta));
+      const h = 21;
+      let y = p.y + p.r + 22;
+      if (y + h > H - 2) y = Math.max(2, p.y - p.r - 8 - h);
+      const x = Math.max(4, Math.min(W - w - 4, p.x - w / 2));
+      return `<g class="mate-detail tier-${p.tier}" data-detail="${String(i)}" aria-hidden="true">
+        <rect x="${one(x)}" y="${one(y)}" width="${one(w)}" height="${String(h)}" rx="7"/>
+        <text x="${one(x + w / 2)}" y="${one(y + 14)}" text-anchor="middle" style="font-size:${String(META_PX)}px">${esc(p.meta)}</text>
       </g>`;
     })
     .join("");
 
   const egoGroup = `<g class="mate-ego">
-      <circle class="mate-ego-ring" cx="${String(cx)}" cy="${String(cy)}" r="30"/>
-      <circle class="mate-ego-disc" cx="${String(cx)}" cy="${String(cy)}" r="26"/>
-      <text class="mate-ego-initials" x="${String(cx)}" y="${String(cy + 5)}" text-anchor="middle">${esc(initialsOf(subject.name))}</text>
-      <text class="mate-ego-name" x="${String(cx)}" y="${String(cy + 48)}" text-anchor="middle">${esc(subject.name)}</text>
-      <text class="mate-ego-sub" x="${String(cx)}" y="${String(cy + 63)}" text-anchor="middle">${esc(egoMeta)}</text>
+      <circle class="mate-ego-pulse" cx="${one(cx)}" cy="${one(cy)}" r="${one(egoR + 9)}" fill="none"/>
+      <circle class="mate-ego-ring" cx="${one(cx)}" cy="${one(cy)}" r="${one(egoR + 3.5)}" fill="none"/>
+      <circle class="mate-ego-disc" cx="${one(cx)}" cy="${one(cy)}" r="${one(egoR)}"/>
+      <text class="mate-ego-initials" x="${one(cx)}" y="${one(cy - 1)}" text-anchor="middle">${esc(initialsOf(subject.name))}</text>
+      <text class="mate-ego-avg" x="${one(cx)}" y="${one(cy + 12)}" text-anchor="middle">${esc(overallWinPct)}</text>
+      <text class="mate-ego-name" x="${one(cx)}" y="${one(cy + egoR + 18)}" text-anchor="middle">${esc(subject.name)}</text>
+      <text class="mate-ego-sub" x="${one(cx)}" y="${one(cy + egoR + 31)}" text-anchor="middle">${esc(egoMeta)}</text>
     </g>`;
 
   return {
     svg: `<svg class="mate-map" width="${String(W)}" height="${String(H)}" viewBox="0 0 ${String(W)} ${String(H)}"
-       role="img" aria-label="${esc(`Who ${subject.name} plays with most, closest first`)}">
-      <g class="mate-peers">${peerLines}</g>
+       role="img" aria-label="${esc(`Who ${subject.name} plays with most and win-rate together`)}">
+      <defs>
+        <radialGradient id="mate-orb-bg" cx="50%" cy="50%" r="58%">
+          <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.14"/>
+          <stop offset="65%" stop-color="var(--accent)" stop-opacity="0.03"/>
+          <stop offset="100%" stop-color="var(--surface-2)" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <rect class="mate-bg" width="${String(W)}" height="${String(H)}" fill="url(#mate-orb-bg)"/>
+      <g class="mate-axes" aria-hidden="true">
+        <line x1="${one(cx)}" y1="12" x2="${one(cx)}" y2="${one(H - 12)}"/>
+        <line x1="14" y1="${one(cy)}" x2="${one(W - 14)}" y2="${one(cy)}"/>
+      </g>
+      <g class="mate-orbits" aria-hidden="true">${orbits}</g>
       <g class="mate-links">${links}</g>
       ${discs}
       ${egoGroup}

@@ -227,63 +227,131 @@ text.end-label { font: 600 12px var(--mono); fill: var(--ink); }
 .tip-rating { display: block; font: 600 14px/1.2 var(--mono); }
 .tip-delta { opacity: 0.75; font-size: 11px; }
 
-/* ---------------- who you play with ---------------- */
-/* Tie strength is sequential — one hue stepped by opacity, carried on the
-   `--tie` property the renderer sets per mark. Deliberately the accent rather
-   than the --zone-* ramp, which already means star band on the curve above. */
-/* The card hugs the map rather than stretching around it. The layout has an
-   intrinsic size, so a full-width card would only add margin — and margin
-   inside a bordered box reads as the chart being empty. */
-.map-card { margin: 12px auto 0; width: fit-content; max-width: 100%; }
-.map-host { position: relative; }
-svg.mate-map { display: block; max-width: 100%; }
+/* ---------------- who you play with (Orbital Astrolabe) ---------------- */
+/* Frequency drives orbital distance, curved filament weight, and medallion
+   size; win-rate together drives the progress ring, win% badge, and tier
+   colour (--win / --accent / --loss). */
+.map-legend {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin: 0 0 10px; font-size: 11.5px; color: var(--ink-2);
+}
+.map-legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.map-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.map-dot.win { background: var(--win); }
+.map-dot.even { background: var(--accent); }
+.map-dot.loss { background: var(--loss); }
 
-.mate-link {
-  fill: none; stroke: var(--accent); stroke-linecap: round;
+.map-card {
+  margin: 10px 0 0; padding: 0; overflow: hidden;
+  border-radius: 16px;
+  box-shadow: 0 10px 28px rgb(0 0 0 / 10%);
+}
+.map-host { position: relative; display: flex; justify-content: center; padding: 6px 6px 2px; }
+svg.mate-map { display: block; max-width: 100%; height: auto; }
+
+.mate-axes line { stroke: var(--line); stroke-width: 1; opacity: 0.45; }
+.mate-orbit { stroke: var(--line); stroke-width: 1; stroke-dasharray: 4 5; opacity: 0.72; }
+.mate-orbit-label { font: 500 9.5px var(--mono); fill: var(--ink-3); }
+
+/* Win-rate tiers applied to links, nodes, and detail plates */
+.tier-win { --tier: var(--win); }
+.tier-even { --tier: var(--accent); }
+.tier-loss { --tier: var(--loss); }
+
+.mate-link-group { transition: opacity 0.2s ease; }
+.mate-link-aura {
+  fill: none; stroke: var(--tier); stroke-linecap: round;
   opacity: var(--tie);
-  filter: drop-shadow(0 0 var(--glow) color-mix(in srgb, var(--accent) 50%, transparent));
+}
+.mate-link {
+  fill: none; stroke: var(--tier); stroke-linecap: round;
+  opacity: var(--tie);
   stroke-dasharray: var(--len) var(--len); stroke-dashoffset: var(--len);
-  animation: mate-draw 0.7s cubic-bezier(0.22, 0.8, 0.3, 1) forwards;
+  animation: mate-draw 0.65s cubic-bezier(0.22, 0.8, 0.3, 1) forwards;
   animation-delay: var(--d);
-  transition: opacity 0.12s;
+  transition: opacity 0.16s ease, stroke-width 0.16s ease;
 }
 @keyframes mate-draw { to { stroke-dashoffset: 0; } }
-/* The tie whose figures are open, brought to full strength. */
-.mate-link.lit { opacity: 1; }
-
-/* Ties among the mates themselves: context, so recessive. They are what makes
-   a clump read as a clump rather than three spokes that happen to be near. */
-.mate-peer { stroke: var(--accent); opacity: 0.28; }
+.mate-link-group.lit .mate-link { opacity: 1; }
+.mate-link-group.lit .mate-link-aura { opacity: 0.24; }
 
 .mate-node {
   cursor: default; opacity: 0;
-  animation: mate-pop 0.4s ease-out forwards; animation-delay: var(--d);
+  animation: mate-pop 0.38s ease-out forwards; animation-delay: var(--d);
+  transition: opacity 0.2s ease;
 }
-/* Only a mate with a profile to open looks like a link. A deactivated player
-   still appears — their sets still replay — but leads nowhere. */
+/* Only a mate with a profile to open looks like a link. */
 .mate-node.openable { cursor: pointer; }
 .mate-node.openable:hover text.mate-name,
 .mate-node.openable:focus-visible text.mate-name { text-decoration: underline; }
 @keyframes mate-pop { to { opacity: 1; } }
-.mate-disc { fill: var(--accent); fill-opacity: var(--tie); stroke: var(--surface-2); stroke-width: 1.5; }
-text.mate-name { font-family: var(--sans); font-weight: 600; fill: var(--ink); }
-.mate-node:hover text.mate-name, .mate-node:focus-visible text.mate-name { fill: var(--accent); }
 
-/* The subject's own disc borrows the neutral avatar's look rather than a hue,
-   because it is an identity and not a measurement. */
-.mate-ego-ring { fill: none; stroke: var(--accent); stroke-width: 1.5; }
-.mate-ego-disc { fill: var(--surface-3); stroke: var(--line); stroke-width: 1; }
-text.mate-ego-initials { font: 650 15px var(--sans); fill: var(--ink-2); }
-text.mate-ego-name { font: 650 14px var(--sans); fill: var(--ink); }
-text.mate-ego-sub { font: 500 10.5px var(--mono); fill: var(--ink-2); }
+/* Spotlight dimming when inspecting a single teammate */
+svg.mate-map.has-focus .mate-link-group:not(.lit),
+svg.mate-map.has-focus .mate-node:not(.lit) {
+  opacity: 0.18;
+}
+
+.mate-halo { fill: var(--tier); opacity: 0.13; transition: opacity 0.16s ease; }
+.mate-node.lit .mate-halo, .mate-node:hover .mate-halo { opacity: 0.26; }
+.mate-ring-track { stroke: var(--line); stroke-width: 2; }
+.mate-ring { stroke: var(--tier); stroke-width: 2.6; stroke-linecap: round; }
+.mate-disc { fill: var(--surface-3); stroke: var(--surface-2); stroke-width: 2; }
+text.mate-initials { font: 700 10.5px var(--sans); fill: var(--ink); pointer-events: none; }
+.mate-wr-pill { fill: var(--surface); stroke: var(--tier); stroke-width: 1.2; }
+text.mate-wr-text { font: 700 9px var(--mono); fill: var(--tier); pointer-events: none; }
+.mate-name-bg { fill: var(--surface-2); opacity: 0.9; }
+text.mate-name { font-family: var(--sans); font-weight: 650; fill: var(--ink); }
+.mate-node:hover text.mate-name, .mate-node:focus-visible text.mate-name { fill: var(--tier); }
+
+/* Center subject core medallion */
+.mate-ego-pulse {
+  stroke: var(--accent); stroke-width: 1.4; opacity: 0.4;
+  transform-box: fill-box; transform-origin: center;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mate-ego-pulse { animation: mate-ego-breathe 3.6s ease-in-out infinite; }
+}
+@keyframes mate-ego-breathe {
+  0%, 100% { transform: scale(1); opacity: 0.45; }
+  50% { transform: scale(1.09); opacity: 0.14; }
+}
+.mate-ego-ring { stroke: var(--accent); stroke-width: 2.2; }
+.mate-ego-disc { fill: var(--surface-3); stroke: var(--surface-2); stroke-width: 2; }
+text.mate-ego-initials { font: 750 13.5px var(--sans); fill: var(--ink); }
+text.mate-ego-avg { font: 650 9.5px var(--mono); fill: var(--accent); }
+text.mate-ego-name { font: 650 12.5px var(--sans); fill: var(--ink); }
+text.mate-ego-sub { font: 500 10px var(--mono); fill: var(--ink-3); }
 text.mate-empty, text.week-empty { font: 13px var(--sans); fill: var(--ink-3); }
 
-/* Figures on demand. Their own plate, so an open one stays legible even where
-   it falls across a neighbour; only ever one is open. */
-.mate-detail { opacity: 0; transition: opacity 0.12s; pointer-events: none; }
+/* Figures on demand plate */
+.mate-detail { opacity: 0; transition: opacity 0.14s; pointer-events: none; }
 .mate-detail.on { opacity: 1; }
-.mate-detail rect { fill: var(--surface); stroke: var(--accent); stroke-width: 1; }
+.mate-detail rect { fill: var(--surface); stroke: var(--tier); stroke-width: 1.2; }
 .mate-detail text { font-family: var(--mono); font-weight: 600; fill: var(--ink); }
+
+/* Live chemistry telemetry strip under the astrolabe */
+.map-hud {
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 6px 12px;
+  padding: 10px 14px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  font-size: 12px; color: var(--ink-2);
+}
+.map-hud strong { color: var(--ink); font-weight: 650; }
+.map-hud-main { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.map-hud-stat { font-family: var(--mono); font-variant-numeric: tabular-nums; font-weight: 650; }
+.map-hud-stat.tier-win { color: var(--win); }
+.map-hud-stat.tier-even { color: var(--accent); }
+.map-hud-stat.tier-loss { color: var(--loss); }
+.map-hud-lift {
+  font: 600 11px/1.2 var(--mono); padding: 2px 7px; border-radius: 999px;
+  background: var(--surface-2); border: 1px solid var(--line);
+}
+.map-hud-lift.tier-win { color: var(--win); border-color: color-mix(in srgb, var(--win) 40%, var(--line)); }
+.map-hud-lift.tier-loss { color: var(--loss); border-color: color-mix(in srgb, var(--loss) 40%, var(--line)); }
+.map-hud-hint { font-size: 11.5px; color: var(--ink-3); }
 
 /* The global reduce rule collapses durations but not delays, which would leave
    a late node invisible for most of a second. */
