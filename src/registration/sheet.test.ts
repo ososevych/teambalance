@@ -117,28 +117,28 @@ describe("what an import needs from the pool", () => {
   });
 });
 
-describe("the first fourteen play", () => {
+describe("the first twelve play", () => {
   const names = (n: number, prefix: string) => Array.from({ length: n }, (_, i) => `${prefix}${String(i + 1)}`);
 
-  it("moves reserves up when fewer than fourteen are booked", () => {
-    const { playing, waiting } = expectedPlayers({ booked: names(13, "b"), reserves: ["r1", "r2"] });
-    expect(playing).toHaveLength(14);
-    expect(playing[13]).toBe("r1");
+  it("moves reserves up when fewer than twelve are booked", () => {
+    const { playing, waiting } = expectedPlayers({ booked: names(11, "b"), reserves: ["r1", "r2"] });
+    expect(playing).toHaveLength(12);
+    expect(playing[11]).toBe("r1");
     expect(waiting).toEqual(["r2"]);
   });
 
-  it("caps at fourteen in sign-up order, places before reserves", () => {
-    const { playing, waiting } = expectedPlayers({ booked: names(15, "b"), reserves: ["r1"] });
-    expect(playing).toEqual(names(14, "b"));
-    expect(waiting).toEqual(["b15", "r1"]);
+  it("caps at twelve in sign-up order, places before reserves", () => {
+    const { playing, waiting } = expectedPlayers({ booked: names(13, "b"), reserves: ["r1"] });
+    expect(playing).toEqual(names(12, "b"));
+    expect(waiting).toEqual(["b13", "r1"]);
   });
 
   it("gives someone signed up twice one place, so the next reserve moves up", () => {
-    const { playing, waiting } = expectedPlayers({ booked: [...names(13, "b"), "Paweł"], reserves: ["pawel", "r1", "r2"] });
-    expect(playing).toHaveLength(14);
+    const { playing, waiting } = expectedPlayers({ booked: [...names(11, "b"), "Paweł"], reserves: ["pawel", "r1", "r2"] });
+    expect(playing).toHaveLength(12);
     expect(playing.at(-1)).toBe("Paweł");
     expect(waiting).toEqual(["r1", "r2"]);
-    const late = expectedPlayers({ booked: [...names(12, "b"), "Paweł"], reserves: ["pawel", "r1", "r2"] });
+    const late = expectedPlayers({ booked: [...names(10, "b"), "Paweł"], reserves: ["pawel", "r1", "r2"] });
     expect(late.playing.at(-1)).toBe("r1");
   });
 

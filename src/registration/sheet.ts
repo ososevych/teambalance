@@ -114,10 +114,11 @@ export interface Matched {
 }
 
 /**
- * The most players a session takes: two sides of seven, the seventh rotating
- * through. Also the largest pool the balancer is tested to enumerate.
+ * The most players a session takes: two sides of six. The hall's limit from
+ * January 2027; until then it was fourteen (two sides of seven, the seventh
+ * rotating through). The balancer still handles up to fourteen ticked by hand.
  */
-export const MAX_ATTENDEES = 14;
+export const MAX_ATTENDEES = 12;
 
 export interface Expected {
   /** Who should be ticked: booked places first, then reserves moving up. */
@@ -127,8 +128,8 @@ export interface Expected {
 }
 
 /**
- * Apply the group's rule: the first fourteen on the Registration play. Booked
- * places come first in place order; if fewer than fourteen are booked, the
+ * Apply the group's rule: the first twelve on the Registration play. Booked
+ * places come first in place order; if fewer than twelve are booked, the
  * reserves move up in their own order until the session is full. Someone
  * signed up twice holds one place, so the next reserve still moves up.
  */

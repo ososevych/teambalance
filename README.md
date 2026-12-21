@@ -11,7 +11,7 @@ people, two teams, roughly five sets an evening. It is in use, not a demo.
 
 ## The problem
 
-10–14 players turn up from a pool of twenty-odd. Two teams, often uneven sides (6v5, 7v6), two
+10–12 players turn up (up to 14 before January 2027) from a pool of twenty-odd. Two teams, often uneven sides (6v5, 7v6), two
 hours of play. Splitting the teams is done by eye, usually at random, and a lopsided split
 wastes the evening — the stronger side coasts, the weaker side stops trying, and nobody gets a
 good game. Mid-session rebalancing happens when it becomes obvious one side is far stronger,

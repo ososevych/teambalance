@@ -643,7 +643,7 @@ describe("the registration import", () => {
     await click(root, "Tick who signed up");
     await settle();
 
-    // Six places plus one reserve is under fourteen, so Vika moves up.
+    // Six places plus one reserve is under twelve, so Vika moves up.
     expect(root.textContent).toContain("7 here");
     expect(root.textContent).toContain("Ticked 7 who signed up.");
     expect(root.textContent).toContain("New in the pool: Stranger (★★★, change in Manage players).");
@@ -655,17 +655,17 @@ describe("the registration import", () => {
     expect(added).toEqual({ id: "stranger", name: "Stranger", active: true, seedRating: 1500 });
   });
 
-  it("fills all fourteen places when an unknown name is among them, so the next reserve is not dropped", async () => {
+  it("fills all twelve places when an unknown name is among them, so the next reserve is not dropped", async () => {
     const store = await openStore(dbWithPool());
     const root = mount(store);
     await click(root, "Start a session");
 
-    // 11 pool players + 2 newcomers booked, then reserves: the 14th is Res One.
+    // 9 pool players + 2 newcomers booked, then reserves: the 12th is Res One.
     const signedUp: Array<[number | null, string]> = [
       ...NAMES.slice(0, 6).map((n, i): [number, string] => [i + 1, n]),
       [7, "New Face"],
-      ...NAMES.slice(6).map((n, i): [number, string] => [i + 8, n]),
-      [13, "Another Face"],
+      ...NAMES.slice(6, 9).map((n, i): [number, string] => [i + 8, n]),
+      [11, "Another Face"],
       [null, "Res One"],
       [null, "Res Two"],
     ];
@@ -676,8 +676,8 @@ describe("the registration import", () => {
     await click(root, "Tick who signed up");
     await settle();
 
-    expect(root.textContent).toContain("14 here");
-    expect(ticked(root)).toHaveLength(14);
+    expect(root.textContent).toContain("12 here");
+    expect(ticked(root)).toHaveLength(12);
     expect(ticked(root)).toEqual(expect.arrayContaining(["New Face", "Another Face", "Res One"]));
     expect(ticked(root)).not.toContain("Res Two");
     expect(root.textContent).toContain("Moved up from reserve: Res One.");
