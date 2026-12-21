@@ -19,6 +19,7 @@ import {
   type Row,
   type ViewName,
 } from "./ui/dashboard.js";
+import { applySeason, mountChristmasBackdrop, resolveSeason } from "./ui/season.js";
 
 /**
  * The public dashboard's entry point (#33).
@@ -69,8 +70,14 @@ function routeFromUrl(): Route {
   };
 }
 
+const season = resolveSeason();
+applySeason(season);
+mountChristmasBackdrop(season);
+
 function pushRoute(route: Route): void {
   const params = new URLSearchParams();
+  const theme = new URLSearchParams(location.search).get("theme");
+  if (theme === "christmas" || theme === "normal") params.set("theme", theme);
   if (route.playerId !== null) params.set("player", route.playerId);
   else if (route.sessionId !== null) params.set("session", route.sessionId);
   else if (route.view !== "pool") params.set("view", route.view);
@@ -129,19 +136,19 @@ function render(): void {
     mountBadgeHelp(root!);
     root!.querySelector("[data-back]")?.addEventListener("click", () => go({}));
   } else if (session) {
-    root!.innerHTML = sessionViewHtml(session);
+    root!.innerHTML = sessionViewHtml(session, season);
     // The session page awards badges too, so its chips explain themselves the
     // same way a profile's do.
     mountBadgeHelp(root!);
     mountShare(root!, (slug) => shareUrlFor(slug, location.origin, import.meta.env.BASE_URL));
     root!.querySelector("[data-back]")?.addEventListener("click", () => go({ view: "sessions" }));
   } else if (route.view === "sessions") {
-    root!.innerHTML = sessionsViewHtml(model);
+    root!.innerHTML = sessionsViewHtml(model, season);
   } else if (route.view === "about") {
-    root!.innerHTML = aboutViewHtml(model);
+    root!.innerHTML = aboutViewHtml(model, season);
     mountCountingToggle(root!);
   } else {
-    root!.innerHTML = ladderViewHtml(model);
+    root!.innerHTML = ladderViewHtml(model, season);
   }
 
   // After the charts are mounted: their nodes are openers too.

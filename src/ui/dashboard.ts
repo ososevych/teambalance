@@ -33,10 +33,13 @@ import { slugsFor } from "../share/slug.js";
 // a build script that reaches for this module will not run.
 import courtNarrow from "../../assets/home/court-800.webp";
 import courtWide from "../../assets/home/court-1600.webp";
+import courtChristmasNarrow from "../../assets/home/court-christmas-800.webp";
+import courtChristmasWide from "../../assets/home/court-christmas-1600.webp";
 import type { PlayerId, RatingPoint, Standing } from "../core/types.js";
 import { attendanceOf, derivePlayedWeeks, type PlayedWeek } from "../core/weeks.js";
 import { renderChart, runsOf } from "./chart.js";
 import { mateMapFrame, renderMateMap, type MateMapTie } from "./mateMap.js";
+import { teamNames, type Season } from "./season.js";
 import { renderWeekChart, weekLabel } from "./weekChart.js";
 import type { PublicDb } from "../storage/publicRead.js";
 
@@ -655,18 +658,32 @@ const footHtml = (model: DashboardModel): string =>
  * caption, so this is the only place the picture is described, and "Maria Sz.
  * centre with the ball" is what it actually shows.
  */
-const heroHtml = (): string =>
-  `<header class="hero">
-      <img class="hero-img" alt="Six of the pool on court in front of the net, Maria Sz. centre with the ball"
-        src="${courtNarrow}" srcset="${courtNarrow} 800w, ${courtWide} 1600w"
+const heroSnowdriftSvg = (): string =>
+  `<svg class="hero-snowdrift" viewBox="0 0 400 24" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M0,0 L400,0 L400,9 Q375,18 350,8 Q325,17 300,7 Q275,19 250,9 Q225,16 200,8 Q175,18 150,7 Q125,17 100,9 Q75,18 50,8 Q25,16 0,10 Z" fill="rgba(255,255,255,0.88)"/>
+    </svg>`;
+
+const heroHtml = (season: Season = "normal"): string => {
+  const christmas = season === "christmas";
+  const narrow = christmas ? courtChristmasNarrow : courtNarrow;
+  const wide = christmas ? courtChristmasWide : courtWide;
+  const alt = christmas
+    ? "Six of the pool on court in front of the net in Santa and elf outfits, Maria Sz. centre with the ball"
+    : "Six of the pool on court in front of the net, Maria Sz. centre with the ball";
+  const eyebrow = christmas ? "✦ Winter court · Kraków" : "Sunday volleyball · Kraków";
+  return `<header class="hero">
+      <img class="hero-img" alt="${alt}"
+        src="${narrow}" srcset="${narrow} 800w, ${wide} 1600w"
         sizes="(max-width: 788px) 100vw, 760px"
         width="1600" height="500" fetchpriority="high" decoding="async" />
       <div class="hero-veil" aria-hidden="true"></div>
+      ${christmas ? heroSnowdriftSvg() : ""}
       <div class="hero-copy">
-        <div class="eyebrow">Sunday volleyball · Kraków</div>
+        <div class="eyebrow">${eyebrow}</div>
         <p class="hero-line">Even sides, every Sunday.</p>
       </div>
     </header>`;
+};
 
 /**
  * The frame every tab shares: the band, the nav, the body, the footer.
@@ -675,10 +692,10 @@ const heroHtml = (): string =>
  * their own markup, which is what keeps the band off them without anyone
  * having to remember a flag.
  */
-const shell = (current: ViewName, model: DashboardModel, body: string): string =>
-  `${heroHtml()}${navHtml(current)}${body}${footHtml(model)}`;
+const shell = (current: ViewName, model: DashboardModel, body: string, season: Season = "normal"): string =>
+  `${heroHtml(season)}${navHtml(current)}${body}${footHtml(model)}`;
 
-export function ladderViewHtml(model: DashboardModel): string {
+export function ladderViewHtml(model: DashboardModel, season: Season = "normal"): string {
   return `<div class="pool">${shell(
     "pool",
     model,
@@ -687,11 +704,13 @@ export function ladderViewHtml(model: DashboardModel): string {
       ${liveHtml(model)}
       ${ladderHtml(model)}
       <p class="foot">Tap anyone for their rating curve, badges and session history.</p>`,
+    season,
   )}</div>`;
 }
 
 /** Every session, newest first. Linked from a profile's history rows. */
-export function sessionsViewHtml(model: DashboardModel): string {
+export function sessionsViewHtml(model: DashboardModel, season: Season = "normal"): string {
+  const teams = teamNames(season);
   const body =
     model.sessions.length === 0
       ? `<p class="empty">No sessions yet.</p>`
@@ -703,7 +722,7 @@ export function sessionsViewHtml(model: DashboardModel): string {
               .map((set) => {
                 const a = set.winner === "a" ? `<b>${String(set.points[0])}</b>` : String(set.points[0]);
                 const b = set.winner === "b" ? `<b>${String(set.points[1])}</b>` : String(set.points[1]);
-                return `<span class="score" title="${TEAM[set.winner === "a" ? 0 : 1]} won">${a}<span class="dash">–</span>${b}</span>`;
+                return `<span class="score" title="${teams[set.winner === "a" ? 0 : 1]} won">${a}<span class="dash">–</span>${b}</span>`;
               })
               .join("");
             return `<button class="session-card" data-session="${esc(session.id)}">
@@ -719,11 +738,8 @@ export function sessionsViewHtml(model: DashboardModel): string {
           })
           .join("")}</div>`;
 
-  return `<div class="pool">${shell("sessions", model, `<h1>Sessions</h1>${body}`)}</div>`;
+  return `<div class="pool">${shell("sessions", model, `<h1>Sessions</h1>${body}`, season)}</div>`;
 }
-
-/** The two sides of the court, named as the organizer's app names them. */
-const TEAM = ["Gold", "Navy"] as const;
 
 const pct = (p: number): string => `${String(Math.round(p * 100))}%`;
 
@@ -889,15 +905,17 @@ function newBadgesHtml(summary: SessionSummary): string {
 }
 
 /** One session, shown whole: every set, both rosters, and what it moved (#35). */
-export function sessionViewHtml(session: SessionView): string {
+export function sessionViewHtml(session: SessionView, season: Season = "normal"): string {
+  const teams = teamNames(season);
   const sideHtml = (
     players: SetPlayer[],
     team: string,
+    sideClass: "side-a" | "side-b",
     short: boolean,
     won: boolean,
     expected: number,
   ): string =>
-    `<div class="side${won ? " won" : ""}">
+    `<div class="side ${sideClass}${won ? " won" : ""}">
       <div class="side-head">
         <span class="team">${team}</span>
         <span class="odds" title="Chance of winning, from the ratings before the set">${pct(expected)}</span>
@@ -931,12 +949,12 @@ export function sessionViewHtml(session: SessionView): string {
             <span class="set-score">${String(set.points[0])}<span class="dash">–</span>${String(set.points[1])}</span>
           </div>
           <div class="set-result">
-            <strong>${TEAM[winnerIndex]} won</strong> ·
+            <strong>${teams[winnerIndex]} won</strong> ·
             ${pct(winnerOdds)} chance going in${upset ? " — the outsider" : ""}
           </div>
           <div class="sides">
-            ${sideHtml(set.sides[0], TEAM[0], set.shortHanded === "a", set.winner === "a", set.expected[0])}
-            ${sideHtml(set.sides[1], TEAM[1], set.shortHanded === "b", set.winner === "b", set.expected[1])}
+            ${sideHtml(set.sides[0], teams[0], "side-a", set.shortHanded === "a", set.winner === "a", set.expected[0])}
+            ${sideHtml(set.sides[1], teams[1], "side-b", set.shortHanded === "b", set.winner === "b", set.expected[1])}
           </div>
         </div>`;
     })
@@ -975,7 +993,7 @@ export function sessionViewHtml(session: SessionView): string {
         next.</p>
       ${
         session.lineupCount > 1
-          ? `<p class="foot">Gold and Navy are the two sides of the court, not fixed teams: after
+          ? `<p class="foot">${teams[0]} and ${teams[1]} are the two sides of the court, not fixed teams: after
               a rebalance they hold different people.</p>`
           : ""
       }
@@ -991,7 +1009,7 @@ export function sessionViewHtml(session: SessionView): string {
  * one place the balancer's variety rule is explained as something other than
  * a fairness nicety.
  */
-export function aboutViewHtml(model: DashboardModel): string {
+export function aboutViewHtml(model: DashboardModel, season: Season = "normal"): string {
   const body = `<h1>How the rating works</h1>
 
     <p class="lead">Every set you play moves one number. Win against people rated above you and it
@@ -1085,7 +1103,7 @@ export function aboutViewHtml(model: DashboardModel): string {
   // characters, which is right for reading and wrong for the band — wrapping
   // the whole view would make the photograph narrower on this tab than on the
   // other two, and it would visibly jump as you moved between them.
-  return `<div class="pool">${shell("about", model, `<div class="prose">${body}</div>`)}</div>`;
+  return `<div class="pool">${shell("about", model, `<div class="prose">${body}</div>`, season)}</div>`;
 }
 
 /**

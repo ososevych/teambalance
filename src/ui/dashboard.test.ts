@@ -1431,3 +1431,35 @@ describe("a session's summary", () => {
     expect(sweptIn(corrected)).toEqual([]);
   });
 });
+
+describe("Polar Night Christmas theme", () => {
+  const m = () => model(db([set(25, 10), set(20, 25)]));
+
+  it("swaps to the Christmas banner and snowdrift trim in christmas season", () => {
+    document.body.innerHTML = ladderViewHtml(m(), "christmas");
+    const img = document.querySelector<HTMLImageElement>(".hero-img");
+    expect(img?.getAttribute("src")).toContain("court-christmas");
+    expect(img?.getAttribute("srcset")).toContain("court-christmas");
+    expect(img?.alt).toContain("Maria Sz.");
+    expect(document.querySelector(".hero-snowdrift")).not.toBeNull();
+    expect(document.querySelector(".hero .eyebrow")?.textContent).toContain("Kraków");
+    expect(document.querySelector(".hero-line")?.textContent).toBe("Even sides, every Sunday.");
+
+    document.body.innerHTML = ladderViewHtml(m(), "normal");
+    expect(document.querySelector(".hero-snowdrift")).toBeNull();
+  });
+
+  it("renames Gold and Navy to Santas and Elves in session views", () => {
+    const rebalanced = db([set(25, 10), set(20, 25)]);
+    rebalanced.sessions[0]!.sets[1]!.lineupSeq = 2;
+    rebalanced.sessions[0]!.lineups.push({ seq: 2, sideA: SIX_A, sideB: SIX_B });
+    document.body.innerHTML = sessionViewHtml(model(rebalanced).sessions[0]!, "christmas");
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("Santas won");
+    expect(text).toContain("Elves won");
+    expect(text).toContain("Santas and Elves are the two sides of the court");
+    expect(text).not.toContain("Gold");
+    expect(text).not.toContain("Navy");
+  });
+});
+
